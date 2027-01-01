@@ -710,6 +710,7 @@ export default function HomeBudgetDashboard() {
         onSave={handleSaveTransaction}
         categories={summaryData.categories || []}
         accounts={summaryData.accounts || []}
+        incomeSources={summaryData.incomeSources || []}
       />
 
       <BeneficiariosModal

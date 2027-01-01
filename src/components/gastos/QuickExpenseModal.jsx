@@ -1,36 +1,41 @@
 import { useState, useEffect, useMemo } from 'react';
-import { groupAccountsByPool, isInvestmentAccount, classifyTransfer } from '../../lib/accountClassification';
+import {
+  groupAccountsByPool,
+  isInvestmentAccount,
+  classifyTransfer,
+  normalizeIncomeSource
+} from '../../lib/accountClassification';
 
 /**
  * QuickExpenseModal.jsx
  * Modal / Bottom-Sheet de Registro Rápido estilo HomeBudget.
- * Soporta el Modelo de 2 Bolsas:
- *  - Gasto: Costo de vida real
- *  - Ingreso: Dinero entrante a la bolsa de liquidez
- *  - Transferencia:
- *     * Aporte a Inversión (Mi Ahorro Real: Liquidez -> Inversión)
- *     * Traspaso Interno / Pago de Tarjeta (Liquidez -> Liquidez)
- *     * Retiro de Inversión (Inversión -> Liquidez)
+ * Soporta el Modelo de 2 Bolsas y edición de registros guardados en Firestore.
  */
 
 const QUICK_INCOME_SOURCES = [
-  'Salario ACP',
-  'Salario Copa',
+  'ACP',
+  'Copa',
   'Alquiler',
+  'Smartcash',
+  'Cashback',
+  'Plazo Fijo',
+  'Puntos Link',
+  'Puntos Banesco',
   'Intereses',
-  'Reembolso',
   'Dividendos',
-  'Consultoría',
+  'Reembolso',
   'Otros'
 ];
 
 export default function QuickExpenseModal({
   isOpen,
   initialType = 'expense',
+  editingTx = null,
   onClose,
   onSave,
   categories = [],
-  accounts = []
+  accounts = [],
+  incomeSources = []
 }) {
   const [type, setType] = useState(initialType); // 'expense' | 'income' | 'transfer'
   const [transferPurpose, setTransferPurpose] = useState('aporte_inversion'); // 'aporte_inversion' | 'traspaso_liquidez' | 'retiro_inversion'
@@ -43,17 +48,46 @@ export default function QuickExpenseModal({
   const [payee, setPayee] = useState('');
   const [notes, setNotes] = useState('');
 
+  // Catálogo unificado de fuentes de ingreso históricas + rápidas
+  const allIncomeSuggestions = useMemo(() => {
+    const set = new Set(QUICK_INCOME_SOURCES);
+    (incomeSources || []).forEach((s) => {
+      const n = normalizeIncomeSource(s);
+      if (n) set.add(n);
+    });
+    return Array.from(set);
+  }, [incomeSources]);
+
   // Agrupación de cuentas en las 2 bolsas
   const groupedAccounts = useMemo(() => {
     return groupAccountsByPool(accounts);
   }, [accounts]);
 
-  // Sync initialType when opened
+  // Precargar formulario al abrir en modo creación o edición
   useEffect(() => {
-    if (isOpen && initialType) {
-      setType(initialType);
+    if (!isOpen) return;
+    if (editingTx) {
+      setType(editingTx.type || initialType);
+      setAmountStr(String(editingTx.amount ?? 0));
+      setDate(editingTx.date || new Date().toISOString().slice(0, 10));
+      setSelectedCategory(editingTx.category || (categories[0]?.name || ''));
+      setSelectedSubcategory(editingTx.subcategory || '');
+      setSelectedAccount(editingTx.fromAccount || editingTx.account || '');
+      setToAccount(editingTx.toAccount || '');
+      setPayee(
+        editingTx.type === 'income'
+          ? normalizeIncomeSource(editingTx.description || editingTx.payee || '')
+          : (editingTx.payee || '')
+      );
+      setNotes(editingTx.notes || '');
+    } else {
+      setType(initialType || 'expense');
+      setAmountStr('0');
+      setDate(new Date().toISOString().slice(0, 10));
+      setPayee('');
+      setNotes('');
     }
-  }, [isOpen, initialType]);
+  }, [isOpen, initialType, editingTx, categories]);
 
   // Default first category and account
   useEffect(() => {
@@ -174,10 +208,12 @@ export default function QuickExpenseModal({
 
     let transactionData;
 
+    const baseMeta = editingTx?.firestoreId ? { firestoreId: editingTx.firestoreId } : {};
+
     if (type === 'transfer') {
       const transferKind = classifyTransfer(selectedAccount, toAccount);
       transactionData = {
-        id: `manual_${Date.now()}`,
+        ...baseMeta,
         type: 'transfer',
         transferKind, // 'investment_contribution' | 'internal_liquidity' | 'investment_withdrawal'
         date,
@@ -192,14 +228,15 @@ export default function QuickExpenseModal({
         device: 'Web App'
       };
     } else if (type === 'income') {
+      const canonicalSource = normalizeIncomeSource(payee.trim() || 'Ingreso');
       transactionData = {
-        id: `manual_${Date.now()}`,
+        ...baseMeta,
         type: 'income',
         date,
         amount: numericAmount,
         account: selectedAccount,
-        description: payee.trim() || 'Ingreso',
-        payee: payee.trim() || 'Ingreso',
+        description: canonicalSource,
+        payee: canonicalSource,
         category: 'Ingreso',
         subcategory: '',
         notes: notes.trim(),
@@ -208,7 +245,7 @@ export default function QuickExpenseModal({
     } else {
       // Gasto
       transactionData = {
-        id: `manual_${Date.now()}`,
+        ...baseMeta,
         type: 'expense',
         date,
         amount: numericAmount,
@@ -527,15 +564,23 @@ export default function QuickExpenseModal({
               {type !== 'transfer' && (
                 <div>
                   <label className="block text-xs font-semibold text-slate-500 dark:text-zinc-400 mb-1">
-                    {type === 'expense' ? 'Comercio / Beneficiario' : 'Descripción del Ingreso'}
+                    {type === 'expense' ? 'Comercio / Beneficiario' : 'Fuente / Descripción del Ingreso'}
                   </label>
                   <input
                     type="text"
-                    placeholder={type === 'expense' ? 'Ej. Riba Smith, Netflix, Gasolinera...' : 'Ej. Salario quincena, Alquiler depto...'}
+                    list={type === 'income' ? 'income-sources-list' : undefined}
+                    placeholder={type === 'expense' ? 'Ej. Riba Smith, Netflix, Gasolinera...' : 'Ej. ACP, Copa, Alquiler...'}
                     value={payee}
                     onChange={(e) => setPayee(e.target.value)}
                     className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-zinc-100 outline-none"
                   />
+                  {type === 'income' && (
+                    <datalist id="income-sources-list">
+                      {allIncomeSuggestions.map((src) => (
+                        <option key={src} value={src} />
+                      ))}
+                    </datalist>
+                  )}
                 </div>
               )}
             </div>
@@ -576,7 +621,7 @@ export default function QuickExpenseModal({
             }`}
           >
             <span className="material-symbols-outlined text-base">check</span>
-            Guardar {type === 'expense' ? 'Costo de Vida' : type === 'income' ? 'Ingreso' : 'Transferencia'}
+            {editingTx ? 'Actualizar' : 'Guardar'} {type === 'expense' ? 'Costo de Vida' : type === 'income' ? 'Ingreso' : 'Transferencia'}
           </button>
         </div>
 

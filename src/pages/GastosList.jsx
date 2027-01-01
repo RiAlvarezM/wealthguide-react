@@ -102,6 +102,7 @@ export default function GastosList() {
     quickAddType,
     closeQuickAdd,
     handleSaveTransaction,
+    handleDeleteCustomTransaction,
     summaryData
   } = useHomeBudget();
 
@@ -111,6 +112,34 @@ export default function GastosList() {
   const [subFilter, setSubFilter] = useState('living');
   // Categorías expandidas
   const [expandedCategories, setExpandedCategories] = useState({});
+  const [editingTx, setEditingTx] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+
+  const handleEditTx = (tx) => {
+    setEditingTx(tx);
+    openQuickAdd(tx.type || 'expense');
+  };
+
+  const handleDeleteTx = async (tx) => {
+    const id = tx.firestoreId || tx.id;
+    if (!id) return;
+    if (!window.confirm(`¿Eliminar "${tx.subcategory || tx.category}" por ${formatCurrency(tx.amount)} (${tx.date})?`)) {
+      return;
+    }
+    setDeletingId(id);
+    try {
+      await handleDeleteCustomTransaction(id);
+    } catch (err) {
+      alert(`No se pudo eliminar: ${err.message}`);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleCloseModal = () => {
+    setEditingTx(null);
+    closeQuickAdd();
+  };
 
   const toggleCategory = (catName) => {
     setExpandedCategories(prev => ({
@@ -386,13 +415,31 @@ export default function GastosList() {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <span className="font-mono font-bold text-xs sm:text-sm text-slate-900 dark:text-zinc-100">
                               -{formatCurrency(tx.amount)}
                             </span>
-                            <span className="material-symbols-outlined text-slate-300 dark:text-zinc-600 text-sm group-hover:translate-x-0.5 group-hover:text-slate-600 dark:group-hover:text-zinc-300 transition-all">
-                              chevron_right
-                            </span>
+                            {tx.isFirestore && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditTx(tx)}
+                                  title="Editar movimiento"
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors"
+                                >
+                                  <span className="material-symbols-outlined text-base">edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === (tx.firestoreId || tx.id)}
+                                  onClick={() => handleDeleteTx(tx)}
+                                  title="Eliminar movimiento"
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 transition-colors"
+                                >
+                                  <span className="material-symbols-outlined text-base">delete</span>
+                                </button>
+                              </>
+                            )}
                           </div>
                         </div>
                       );
@@ -465,8 +512,31 @@ export default function GastosList() {
                         </div>
                       </div>
 
-                      <div className="font-mono font-bold text-xs sm:text-sm text-rose-600 dark:text-rose-400 shrink-0">
-                        -{formatCurrency(tx.amount)}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono font-bold text-xs sm:text-sm text-rose-600 dark:text-rose-400">
+                          -{formatCurrency(tx.amount)}
+                        </span>
+                        {tx.isFirestore && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleEditTx(tx)}
+                              title="Editar movimiento"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors"
+                            >
+                              <span className="material-symbols-outlined text-base">edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === (tx.firestoreId || tx.id)}
+                              onClick={() => handleDeleteTx(tx)}
+                              title="Eliminar movimiento"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 transition-colors"
+                            >
+                              <span className="material-symbols-outlined text-base">delete</span>
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -521,14 +591,16 @@ export default function GastosList() {
         </div>
       </div>
 
-      {/* Modal de Registro Rápido */}
+      {/* Modal de Registro / Edición */}
       <QuickExpenseModal
         isOpen={isQuickAddOpen}
         initialType={quickAddType}
-        onClose={closeQuickAdd}
+        editingTx={editingTx}
+        onClose={handleCloseModal}
         onSave={handleSaveTransaction}
         categories={summaryData.categories || []}
         accounts={summaryData.accounts || []}
+        incomeSources={summaryData.incomeSources || []}
       />
     </AppLayout>
   );

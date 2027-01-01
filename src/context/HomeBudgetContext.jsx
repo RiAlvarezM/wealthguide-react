@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useMemo, useEffect, useCallback } 
 import {
   collection,
   addDoc,
+  updateDoc,
   deleteDoc,
   doc,
   onSnapshot,
@@ -14,7 +15,8 @@ import summaryData from '../data/homebudgetSummary.json';
 import {
   isInvestmentExpense,
   classifyTransfer,
-  groupAccountsByPool
+  groupAccountsByPool,
+  normalizeIncomeSource
 } from '../lib/accountClassification';
 import { buildTxFingerprint } from '../lib/homebudgetParser';
 
@@ -84,8 +86,9 @@ export function HomeBudgetProvider({ children }) {
       colRef,
       (snap) => {
         const docs = snap.docs.map((d) => ({
-          id: d.id,
           ...d.data(),
+          id: d.id,
+          firestoreId: d.id,
           isFirestore: true
         }));
         setCustomTransactions(docs);
@@ -202,7 +205,7 @@ export function HomeBudgetProvider({ children }) {
       } else if (t.type === 'income') {
         m.totalIncome = Math.round((m.totalIncome + amt) * 100) / 100;
         m.incomesCount = (m.incomesCount || 0) + 1;
-        const src = t.description || t.payee || 'Otros';
+        const src = normalizeIncomeSource(t.description || t.payee || 'Otros');
         m.incomeBySource[src] = Math.round(((m.incomeBySource[src] || 0) + amt) * 100) / 100;
       } else if (t.type === 'transfer') {
         m.transfersCount = (m.transfersCount || 0) + 1;
@@ -299,32 +302,50 @@ export function HomeBudgetProvider({ children }) {
     if (monthIndex < allMonths.length - 1) setSelectedMonth(allMonths[monthIndex + 1]);
   };
 
-  // Guardar nueva transacción manual en Firestore (con respaldo local si no hay conexión)
+  // Guardar nueva transacción manual en Firestore (o actualizar existente si trae firestoreId)
   const handleSaveTransaction = useCallback(async (newTx) => {
+    const { id: _clientId, firestoreId, isFirestore: _isFs, ...rest } = newTx;
+    const normalizedRest =
+      rest.type === 'income'
+        ? {
+            ...rest,
+            description: normalizeIncomeSource(rest.description || rest.payee),
+            payee: normalizeIncomeSource(rest.payee || rest.description)
+          }
+        : rest;
+
     const payload = {
-      ...newTx,
-      amount: Math.round((Number(newTx.amount) || 0) * 100) / 100,
-      device: newTx.device || 'Web App',
-      fingerprint: buildTxFingerprint(newTx),
-      createdBy: user?.email || ''
+      ...normalizedRest,
+      amount: Math.round((Number(normalizedRest.amount) || 0) * 100) / 100,
+      device: normalizedRest.device || 'Web App',
+      fingerprint: buildTxFingerprint(normalizedRest),
+      updatedBy: user?.email || ''
     };
 
     try {
-      await addDoc(collection(db, HB_COLLECTION), {
-        ...payload,
-        createdAt: serverTimestamp()
-      });
+      if (firestoreId) {
+        await updateDoc(doc(db, HB_COLLECTION, firestoreId), {
+          ...payload,
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        await addDoc(collection(db, HB_COLLECTION), {
+          ...payload,
+          createdBy: user?.email || '',
+          createdAt: serverTimestamp()
+        });
+      }
     } catch (err) {
       console.warn('Guardado en Firestore falló, guardando en localStorage:', err);
       setCustomTransactions((prev) => {
-        const updated = [payload, ...prev];
+        const updated = [{ ...payload, id: firestoreId || `local_${Date.now()}` }, ...prev];
         try { localStorage.setItem('wealthguide_custom_expenses', JSON.stringify(updated)); } catch { /* noop */ }
         return updated;
       });
     }
 
-    if (newTx.date && newTx.date.length >= 7) {
-      setSelectedMonth(newTx.date.substring(0, 7));
+    if (payload.date && payload.date.length >= 7) {
+      setSelectedMonth(payload.date.substring(0, 7));
     }
   }, [user]);
 
@@ -398,13 +419,17 @@ export function HomeBudgetProvider({ children }) {
       };
     });
 
-    const processedHistoricalIncomes = histInc.map((h) => ({
-      ...h,
-      type: 'income',
-      poolKind: 'income',
-      displayCategory: 'Ingreso',
-      payee: h.description || h.payee || 'Ingreso'
-    }));
+    const processedHistoricalIncomes = histInc.map((h) => {
+      const normalizedSrc = normalizeIncomeSource(h.description || h.payee || 'Ingreso');
+      return {
+        ...h,
+        type: 'income',
+        poolKind: 'income',
+        displayCategory: 'Ingreso',
+        description: normalizedSrc,
+        payee: normalizedSrc
+      };
+    });
 
     const processedHistoricalTransfers = histTrn.map((t) => {
       const transferKind = t.isFundingLeg ? 'internal_liquidity' : classifyTransfer(t.fromAccount, t.toAccount);
@@ -437,11 +462,13 @@ export function HomeBudgetProvider({ children }) {
         };
       }
       if (m.type === 'income') {
+        const normalizedSrc = normalizeIncomeSource(m.description || m.payee || 'Ingreso');
         return {
           ...m,
           poolKind: 'income',
           displayCategory: 'Ingreso',
-          payee: m.description || m.payee || 'Ingreso'
+          description: normalizedSrc,
+          payee: normalizedSrc
         };
       }
       const isInv = isInvestmentExpense(m);

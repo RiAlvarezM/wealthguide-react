@@ -60,6 +60,34 @@ export function isInvestmentExpense(tx) {
   return false;
 }
 
+const INCOME_SOURCE_ALIASES = {
+  'salario acp': 'ACP',
+  'acp': 'ACP',
+  'salario copa': 'Copa',
+  'copa': 'Copa',
+  'edioacc': 'EDIOACC',
+  'interés': 'Intereses',
+  'interes': 'Intereses',
+  'intereses': 'Intereses',
+  'smartcash': 'Smartcash',
+  'cashback': 'Cashback',
+  'plazo fijo': 'Plazo Fijo',
+  'puntos link': 'Puntos Link',
+  'puntos banesco': 'Puntos Banesco',
+  'alquiler': 'Alquiler'
+};
+
+/**
+ * Unifica nombres de fuentes de ingreso para que los registros nuevos coincidan
+ * exactamente con las etiquetas históricas (ej. "Salario Copa" -> "Copa", "Salario ACP" -> "ACP").
+ */
+export function normalizeIncomeSource(raw = '') {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return 'Otros';
+  const mapped = INCOME_SOURCE_ALIASES[trimmed.toLowerCase()];
+  return mapped || trimmed;
+}
+
 /**
  * Determina a qué bolsa pertenece una cuenta
  * @param {string} accountName
