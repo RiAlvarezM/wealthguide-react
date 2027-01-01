@@ -13,6 +13,7 @@ import {
   createUserWithEmailAndPassword,
   signOut,
   updateProfile,
+  sendPasswordResetEmail,
 } from 'firebase/auth';
 import { doc, setDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '../firebase/config';
@@ -21,6 +22,7 @@ export function useAuth() {
   const [user, setUser] = useState(null);
   // null = todavía no se sabe (o no hay sesión); true/false = estado real.
   const [approved, setApproved] = useState(null);
+  const [profile, setProfile] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState(null);
 
@@ -32,16 +34,29 @@ export function useAuth() {
     return unsubscribe;
   }, []);
 
-  // Escucha en tiempo real si el administrador ya aprobó esta cuenta.
+  // Escucha en tiempo real perfil y estado de aprobación en Firestore.
   useEffect(() => {
     if (!user) {
       setApproved(null);
+      setProfile(null);
       return;
     }
     const unsubscribe = onSnapshot(
       doc(db, 'users', user.uid),
-      (snap) => setApproved(snap.exists() && snap.data().approved === true),
-      () => setApproved(false)
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setProfile({ id: snap.id, ...data });
+          setApproved(data.approved === true);
+        } else {
+          setProfile(null);
+          setApproved(false);
+        }
+      },
+      () => {
+        setProfile(null);
+        setApproved(false);
+      }
     );
     return unsubscribe;
   }, [user]);
@@ -102,8 +117,40 @@ export function useAuth() {
     }
   }, []);
 
+  const updateOwnProfile = useCallback(async ({ fullName, alias, phone, timezone }) => {
+    if (!user) throw new Error('No hay sesión activa');
+    const trimmedName = (fullName || '').trim();
+    if (trimmedName) {
+      await updateProfile(user, { displayName: trimmedName });
+    }
+    await setDoc(
+      doc(db, 'users', user.uid),
+      {
+        fullName: trimmedName || profile?.fullName || user.displayName || '',
+        alias: (alias ?? profile?.alias ?? '').trim(),
+        phone: (phone ?? profile?.phone ?? '').trim(),
+        timezone: timezone || profile?.timezone || 'América/Panamá (EST)',
+        email: user.email || profile?.email || '',
+        approved: profile?.approved === true,
+        ...(profile?.rol ? { rol: profile.rol } : {}),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  }, [user, profile]);
+
+  const sendResetPassword = useCallback(async (targetEmail) => {
+    const emailToUse = (targetEmail || user?.email || '').trim();
+    if (!emailToUse) throw new Error('Correo requerido');
+    await sendPasswordResetEmail(auth, emailToUse);
+  }, [user]);
+
+  const isAdmin = approved === true && (!profile?.rol || profile.rol === 'admin');
+
   return {
     user,
+    profile,
+    isAdmin,
     isAuthenticated: !!user,
     approved,
     authLoading,
@@ -111,6 +158,8 @@ export function useAuth() {
     login,
     register,
     logout,
+    updateOwnProfile,
+    sendResetPassword,
   };
 }
 

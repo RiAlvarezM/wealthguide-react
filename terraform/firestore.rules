@@ -17,26 +17,43 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approved == true;
     }
 
-    match /users/{userId} {
-      allow read: if request.auth != null && request.auth.uid == userId;
-
-      // El usuario solo puede crear SU PROPIO doc de perfil, y siempre
-      // arranca en approved = false — nunca puede auto-aprobarse.
-      allow create: if request.auth != null
-        && request.auth.uid == userId
-        && request.resource.data.approved == false;
-
-      // Ni siquiera el propio dueño puede cambiar `approved` — solo el
-      // admin desde la consola (bypassa estas reglas).
-      allow update, delete: if false;
+    function isAdmin() {
+      return isApproved() && (
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.rol == 'admin' ||
+        !('rol' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+      );
     }
 
-    match /accounts/{document=**}         { allow read, write: if isApproved(); }
-    match /properties/{document=**}       { allow read, write: if isApproved(); }
-    match /vehicles/{document=**}         { allow read, write: if isApproved(); }
-    match /loyaltyPrograms/{document=**}  { allow read, write: if isApproved(); }
-    match /networthHistory/{document=**}  { allow read, write: if isApproved(); }
-    match /transactions/{document=**}     { allow read, write: if isApproved(); }
-    match /loanDetails/{document=**}      { allow read, write: if isApproved(); }
+    match /users/{userId} {
+      // Un admin puede leer y administrar todos los usuarios; cada usuario puede leer su propio perfil
+      allow read: if request.auth != null && (request.auth.uid == userId || isAdmin());
+
+      // Registro abierto con approved = false, o creación directa por un administrador
+      allow create: if request.auth != null && (
+        (request.auth.uid == userId && request.resource.data.approved == false) ||
+        isAdmin()
+      );
+
+      // Solo el admin puede aprobar, cambiar roles o desactivar cuentas; el usuario solo puede editar su propio perfil sin cambiar `approved` ni `rol`
+      allow update: if isAdmin() || (
+        isApproved() &&
+        request.auth.uid == userId &&
+        request.resource.data.approved == resource.data.approved &&
+        request.resource.data.get('rol', 'miembro') == resource.data.get('rol', 'miembro')
+      );
+
+      allow delete: if isAdmin() && request.auth.uid != userId;
+    }
+
+    match /accounts/{document=**}               { allow read, write: if isApproved(); }
+    match /properties/{document=**}             { allow read, write: if isApproved(); }
+    match /vehicles/{document=**}               { allow read, write: if isApproved(); }
+    match /loyaltyPrograms/{document=**}        { allow read, write: if isApproved(); }
+    match /networthHistory/{document=**}        { allow read, write: if isApproved(); }
+    match /transactions/{document=**}           { allow read, write: if isApproved(); }
+    match /loanDetails/{document=**}            { allow read, write: if isApproved(); }
+    match /homebudgetTransactions/{document=**} { allow read, write: if isApproved(); }
+    match /transacciones_meses/{document=**}    { allow read, write: if isApproved(); }
+    match /config/{document=**}                 { allow read, write: if isApproved(); }
   }
 }

@@ -8,6 +8,10 @@ dist
 
 local-data/
 */local-data/
+data/
+*/data/
+!public/data/
+!src/data/
 
 # Credenciales de service account (solo para migración puntual, nunca a git)
 serviceAccountKey.json

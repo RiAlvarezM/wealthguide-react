@@ -1,15 +1,59 @@
-import { createContext, useContext, useState, useMemo, useEffect } from 'react';
+import { createContext, useContext, useState, useMemo, useEffect, useCallback } from 'react';
+import {
+  collection,
+  addDoc,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  writeBatch,
+  serverTimestamp
+} from 'firebase/firestore';
+import { db } from '../firebase/config';
+import { useAuthContext } from './AuthContext';
 import summaryData from '../data/homebudgetSummary.json';
 import {
-  isInvestmentAccount,
+  isInvestmentExpense,
   classifyTransfer,
   groupAccountsByPool
 } from '../lib/accountClassification';
+import { buildTxFingerprint } from '../lib/homebudgetParser';
 
 const HomeBudgetContext = createContext(null);
+const HB_COLLECTION = 'homebudgetTransactions';
+
+function createEmptyMonth(monthStr) {
+  const [y, m] = (monthStr || '2026-12').split('-').map(Number);
+  return {
+    month: monthStr,
+    year: y || 2026,
+    monthNum: m || 12,
+    totalExpenses: 0,
+    livingExpenses: 0,
+    investmentSavings: 0,
+    totalIncome: 0,
+    netSavings: 0,
+    realNetSavings: 0,
+    freeCashFlow: 0,
+    savingsRate: 0,
+    operatingSavingsRate: 0,
+    realSavingsRate: 0,
+    expensesByCategory: {},
+    livingExpensesByCategory: {},
+    investmentBySubcategory: {},
+    expensesBySubcategory: {},
+    incomeBySource: {},
+    expensesCount: 0,
+    incomesCount: 0,
+    transfersCount: 0,
+    internalTransfersCount: 0,
+    internalTransfersAmount: 0
+  };
+}
 
 export function HomeBudgetProvider({ children }) {
-  // Modo de vista: 'pools' (2 Bolsas: Liquidez vs Ahorro Real / Inversión) | 'classic' (HomeBudget Histórico)
+  const { user, approved } = useAuthContext();
+
+  // Modo de vista: 'pools' (2 Bolsas: Costo de Vida vs Inversión) | 'classic' (HomeBudget Histórico)
   const [viewMode, setViewMode] = useState(() => {
     try {
       return localStorage.getItem('wealthguide_hb_viewmode') || 'pools';
@@ -21,50 +65,231 @@ export function HomeBudgetProvider({ children }) {
   const toggleViewMode = () => {
     const next = viewMode === 'pools' ? 'classic' : 'pools';
     setViewMode(next);
-    try { localStorage.setItem('wealthguide_hb_viewmode', next); } catch (e) {}
+    try { localStorage.setItem('wealthguide_hb_viewmode', next); } catch { /* noop */ }
   };
 
-  // Transacciones manuales guardadas en LocalStorage
-  const [customTransactions, setCustomTransactions] = useState(() => {
-    try {
-      const saved = localStorage.getItem('wealthguide_custom_expenses');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Transacciones adicionales/importadas sincronizadas en Firestore (colección `homebudgetTransactions`)
+  const [customTransactions, setCustomTransactions] = useState([]);
+  const [firestoreSynced, setFirestoreSynced] = useState(false);
 
-  // Base completa de transacciones bajo demanda (19.7k gastos, 1.9k ingresos, 2.8k transferencias)
+  useEffect(() => {
+    if (!user || approved !== true) {
+      setCustomTransactions([]);
+      setFirestoreSynced(false);
+      return;
+    }
+
+    const colRef = collection(db, HB_COLLECTION);
+    const unsubscribe = onSnapshot(
+      colRef,
+      (snap) => {
+        const docs = snap.docs.map((d) => ({
+          id: d.id,
+          ...d.data(),
+          isFirestore: true
+        }));
+        setCustomTransactions(docs);
+        setFirestoreSynced(true);
+
+        // Migración única silenciosa desde localStorage si había movimientos previos locales
+        try {
+          const legacyRaw = localStorage.getItem('wealthguide_custom_expenses');
+          const migratedFlag = localStorage.getItem('wealthguide_custom_expenses_migrated');
+          if (legacyRaw && !migratedFlag) {
+            const legacy = JSON.parse(legacyRaw);
+            if (Array.isArray(legacy) && legacy.length > 0) {
+              const existingFps = new Set(docs.map((x) => x.fingerprint || buildTxFingerprint(x)));
+              const toMigrate = legacy.filter((x) => !existingFps.has(buildTxFingerprint(x)));
+              if (toMigrate.length > 0) {
+                const batch = writeBatch(db);
+                toMigrate.slice(0, 400).forEach((item) => {
+                  const ref = doc(collection(db, HB_COLLECTION));
+                  batch.set(ref, {
+                    ...item,
+                    fingerprint: buildTxFingerprint(item),
+                    migratedFromLocal: true,
+                    createdAt: serverTimestamp()
+                  });
+                });
+                batch.commit().catch((err) => console.warn('Migración localStorage omitida:', err));
+              }
+            }
+            localStorage.setItem('wealthguide_custom_expenses_migrated', 'true');
+          }
+        } catch {
+          /* noop */
+        }
+      },
+      (err) => {
+        console.warn('No se pudo escuchar homebudgetTransactions en Firestore, usando localStorage:', err.message);
+        try {
+          const saved = localStorage.getItem('wealthguide_custom_expenses');
+          setCustomTransactions(saved ? JSON.parse(saved) : []);
+        } catch {
+          setCustomTransactions([]);
+        }
+        setFirestoreSynced(false);
+      }
+    );
+
+    return unsubscribe;
+  }, [user, approved]);
+
+  // Base histórica completa bajo demanda (20,224 gastos, 1,974 ingresos, 2,878 transferencias)
   const [fullTransactions, setFullTransactions] = useState(null);
 
   useEffect(() => {
     let isMounted = true;
     fetch('/data/homebudgetTransactions.json')
-      .then(res => res.json())
-      .then(data => {
+      .then((res) => res.json())
+      .then((data) => {
         if (isMounted) setFullTransactions(data);
       })
-      .catch(err => console.log('Using pre-indexed summary transactions', err));
+      .catch((err) => console.log('Using pre-indexed summary transactions', err));
     return () => { isMounted = false; };
   }, []);
 
-  const monthlySummaries = summaryData.monthlySummaries || [];
-  const yearlySummaries = summaryData.yearlySummaries || [];
-  const allMonths = useMemo(() => monthlySummaries.map(m => m.month), [monthlySummaries]);
+  // Índice de fingerprints existentes (histórico + Firestore) para evitar duplicados al importar CSV
+  const existingFingerprints = useMemo(() => {
+    const set = new Set();
+    if (fullTransactions) {
+      (fullTransactions.expenses || []).forEach((e) => set.add(buildTxFingerprint({ ...e, type: 'expense' })));
+      (fullTransactions.incomes || []).forEach((i) => set.add(buildTxFingerprint({ ...i, type: 'income' })));
+      (fullTransactions.transfers || []).forEach((t) => set.add(buildTxFingerprint({ ...t, type: 'transfer' })));
+    } else {
+      (summaryData.recentExpenses || []).forEach((e) => set.add(buildTxFingerprint({ ...e, type: 'expense' })));
+      (summaryData.recentIncomes || []).forEach((i) => set.add(buildTxFingerprint({ ...i, type: 'income' })));
+      (summaryData.recentTransfers || []).forEach((t) => set.add(buildTxFingerprint({ ...t, type: 'transfer' })));
+    }
+    customTransactions.forEach((c) => set.add(c.fingerprint || buildTxFingerprint(c)));
+    return set;
+  }, [fullTransactions, customTransactions]);
 
-  // Mes por defecto: el último con gastos registrados (generalmente Octubre 2026)
+  // Consolidar resúmenes mensuales (históricos + meses con movimientos en Firestore)
+  const monthlySummaries = useMemo(() => {
+    const baseList = summaryData.monthlySummaries || [];
+    const map = new Map();
+    for (const m of baseList) {
+      map.set(m.month, {
+        ...m,
+        expensesByCategory: { ...(m.expensesByCategory || {}) },
+        livingExpensesByCategory: { ...(m.livingExpensesByCategory || {}) },
+        investmentBySubcategory: { ...(m.investmentBySubcategory || {}) },
+        incomeBySource: { ...(m.incomeBySource || {}) }
+      });
+    }
+
+    for (const t of customTransactions) {
+      if (!t.date || t.date.length < 7) continue;
+      const ym = t.date.substring(0, 7);
+      if (!map.has(ym)) map.set(ym, createEmptyMonth(ym));
+      const m = map.get(ym);
+      const amt = Number(t.amount) || 0;
+
+      if (t.type === 'expense') {
+        m.totalExpenses = Math.round((m.totalExpenses + amt) * 100) / 100;
+        m.expensesCount = (m.expensesCount || 0) + 1;
+        const cat = t.category || 'Varias';
+        m.expensesByCategory[cat] = Math.round(((m.expensesByCategory[cat] || 0) + amt) * 100) / 100;
+        if (isInvestmentExpense(t)) {
+          m.investmentSavings = Math.round((m.investmentSavings + amt) * 100) / 100;
+          const target = t.subcategory || t.account || 'Inversión';
+          m.investmentBySubcategory[target] = Math.round(((m.investmentBySubcategory[target] || 0) + amt) * 100) / 100;
+        } else {
+          m.livingExpenses = Math.round((m.livingExpenses + amt) * 100) / 100;
+          m.livingExpensesByCategory[cat] = Math.round(((m.livingExpensesByCategory[cat] || 0) + amt) * 100) / 100;
+        }
+      } else if (t.type === 'income') {
+        m.totalIncome = Math.round((m.totalIncome + amt) * 100) / 100;
+        m.incomesCount = (m.incomesCount || 0) + 1;
+        const src = t.description || t.payee || 'Otros';
+        m.incomeBySource[src] = Math.round(((m.incomeBySource[src] || 0) + amt) * 100) / 100;
+      } else if (t.type === 'transfer') {
+        m.transfersCount = (m.transfersCount || 0) + 1;
+        if (!t.isFundingLeg) {
+          const kind = classifyTransfer(t.fromAccount || t.account, t.toAccount);
+          if (kind === 'investment_contribution') {
+            m.investmentSavings = Math.round((m.investmentSavings + amt) * 100) / 100;
+            const target = t.toAccount || 'Inversión';
+            m.investmentBySubcategory[target] = Math.round(((m.investmentBySubcategory[target] || 0) + amt) * 100) / 100;
+          } else if (kind === 'investment_withdrawal') {
+            m.investmentSavings = Math.round((m.investmentSavings - amt) * 100) / 100;
+          } else {
+            m.internalTransfersCount = (m.internalTransfersCount || 0) + 1;
+            m.internalTransfersAmount = Math.round(((m.internalTransfersAmount || 0) + amt) * 100) / 100;
+          }
+        }
+      }
+    }
+
+    const list = Array.from(map.values()).sort((a, b) => a.month.localeCompare(b.month));
+    for (const m of list) {
+      m.netSavings = Math.round((m.totalIncome - m.totalExpenses) * 100) / 100;
+      m.realNetSavings = Math.round((m.totalIncome - m.livingExpenses) * 100) / 100;
+      m.freeCashFlow = Math.round((m.totalIncome - m.livingExpenses - m.investmentSavings) * 100) / 100;
+      m.savingsRate = m.totalIncome > 0 ? Math.round(((m.totalIncome - m.totalExpenses) / m.totalIncome) * 1000) / 10 : 0;
+      m.operatingSavingsRate = m.totalIncome > 0 ? Math.round((m.realNetSavings / m.totalIncome) * 1000) / 10 : 0;
+      m.realSavingsRate = m.totalIncome > 0 ? Math.round((m.investmentSavings / m.totalIncome) * 1000) / 10 : 0;
+    }
+    return list;
+  }, [customTransactions]);
+
+  // Recalcular resúmenes anuales incluyendo cualquier movimiento nuevo en Firestore
+  const yearlySummaries = useMemo(() => {
+    const map = {};
+    for (const m of monthlySummaries) {
+      const y = m.year;
+      if (!map[y]) {
+        map[y] = {
+          year: y,
+          totalExpenses: 0,
+          livingExpenses: 0,
+          investmentSavings: 0,
+          totalIncome: 0,
+          netSavings: 0,
+          realNetSavings: 0,
+          freeCashFlow: 0,
+          savingsRate: 0,
+          operatingSavingsRate: 0,
+          realSavingsRate: 0,
+          monthsCount: 0
+        };
+      }
+      const yr = map[y];
+      yr.totalExpenses = Math.round((yr.totalExpenses + m.totalExpenses) * 100) / 100;
+      yr.livingExpenses = Math.round((yr.livingExpenses + m.livingExpenses) * 100) / 100;
+      yr.investmentSavings = Math.round((yr.investmentSavings + m.investmentSavings) * 100) / 100;
+      yr.totalIncome = Math.round((yr.totalIncome + m.totalIncome) * 100) / 100;
+      yr.monthsCount++;
+    }
+    return Object.values(map)
+      .sort((a, b) => a.year - b.year)
+      .map((yr) => {
+        yr.netSavings = Math.round((yr.totalIncome - yr.totalExpenses) * 100) / 100;
+        yr.realNetSavings = Math.round((yr.totalIncome - yr.livingExpenses) * 100) / 100;
+        yr.freeCashFlow = Math.round((yr.totalIncome - yr.livingExpenses - yr.investmentSavings) * 100) / 100;
+        yr.savingsRate = yr.totalIncome > 0 ? Math.round((yr.netSavings / yr.totalIncome) * 1000) / 10 : 0;
+        yr.operatingSavingsRate = yr.totalIncome > 0 ? Math.round((yr.realNetSavings / yr.totalIncome) * 1000) / 10 : 0;
+        yr.realSavingsRate = yr.totalIncome > 0 ? Math.round((yr.investmentSavings / yr.totalIncome) * 1000) / 10 : 0;
+        return yr;
+      });
+  }, [monthlySummaries]);
+
+  const allMonths = useMemo(() => monthlySummaries.map((m) => m.month), [monthlySummaries]);
+
+  // Mes por defecto: el último con movimientos registrados (Diciembre 2026 o más reciente)
   const defaultMonth = useMemo(() => {
     for (let i = monthlySummaries.length - 1; i >= 0; i--) {
-      if (monthlySummaries[i].totalExpenses > 0) return monthlySummaries[i].month;
+      if (monthlySummaries[i].totalExpenses > 0 || monthlySummaries[i].totalIncome > 0) {
+        return monthlySummaries[i].month;
+      }
     }
-    return monthlySummaries[monthlySummaries.length - 1]?.month || '2026-10';
+    return monthlySummaries[monthlySummaries.length - 1]?.month || '2026-12';
   }, [monthlySummaries]);
 
   const [selectedMonth, setSelectedMonth] = useState(defaultMonth);
 
-  const monthIndex = useMemo(() => {
-    return allMonths.indexOf(selectedMonth);
-  }, [allMonths, selectedMonth]);
+  const monthIndex = useMemo(() => allMonths.indexOf(selectedMonth), [allMonths, selectedMonth]);
 
   const handlePrevMonth = () => {
     if (monthIndex > 0) setSelectedMonth(allMonths[monthIndex - 1]);
@@ -74,132 +299,97 @@ export function HomeBudgetProvider({ children }) {
     if (monthIndex < allMonths.length - 1) setSelectedMonth(allMonths[monthIndex + 1]);
   };
 
-  // Guardar nueva transacción manual
-  const handleSaveTransaction = (newTx) => {
-    const updated = [newTx, ...customTransactions];
-    setCustomTransactions(updated);
+  // Guardar nueva transacción manual en Firestore (con respaldo local si no hay conexión)
+  const handleSaveTransaction = useCallback(async (newTx) => {
+    const payload = {
+      ...newTx,
+      amount: Math.round((Number(newTx.amount) || 0) * 100) / 100,
+      device: newTx.device || 'Web App',
+      fingerprint: buildTxFingerprint(newTx),
+      createdBy: user?.email || ''
+    };
+
     try {
-      localStorage.setItem('wealthguide_custom_expenses', JSON.stringify(updated));
-    } catch (e) {
-      console.error(e);
+      await addDoc(collection(db, HB_COLLECTION), {
+        ...payload,
+        createdAt: serverTimestamp()
+      });
+    } catch (err) {
+      console.warn('Guardado en Firestore falló, guardando en localStorage:', err);
+      setCustomTransactions((prev) => {
+        const updated = [payload, ...prev];
+        try { localStorage.setItem('wealthguide_custom_expenses', JSON.stringify(updated)); } catch { /* noop */ }
+        return updated;
+      });
     }
-    const txMonth = newTx.date.substring(0, 7);
-    setSelectedMonth(txMonth);
-  };
 
-  // Datos del mes actual consolidando histórico y manuales
-  const currentMonthData = useMemo(() => {
-    const base = monthlySummaries.find(m => m.month === selectedMonth) || {
-      month: selectedMonth,
-      totalExpenses: 0,
-      livingExpenses: 0,
-      investmentSavings: 0,
-      totalIncome: 0,
-      netSavings: 0,
-      realNetSavings: 0,
-      freeCashFlow: 0,
-      savingsRate: 0,
-      realSavingsRate: 0,
-      expensesByCategory: {},
-      livingExpensesByCategory: {},
-      investmentBySubcategory: {},
-      expensesBySubcategory: {},
-      incomeBySource: {},
-      expensesCount: 0,
-      incomesCount: 0,
-      transfersCount: 0,
-      internalTransfersAmount: 0
-    };
+    if (newTx.date && newTx.date.length >= 7) {
+      setSelectedMonth(newTx.date.substring(0, 7));
+    }
+  }, [user]);
 
-    const monthManualTxs = customTransactions.filter(t => t.date.startsWith(selectedMonth));
-    let extraExpenses = 0;
-    let extraLivingExpenses = 0;
-    let extraInvestmentSavings = 0;
-    let extraIncomes = 0;
-    const catMap = { ...(base.expensesByCategory || {}) };
-    const livingCatMap = { ...(base.livingExpensesByCategory || {}) };
-    const invMap = { ...(base.investmentBySubcategory || {}) };
-    const incSourceMap = { ...(base.incomeBySource || {}) };
+  const handleDeleteCustomTransaction = useCallback(async (txId) => {
+    if (!txId) return;
+    await deleteDoc(doc(db, HB_COLLECTION, txId));
+  }, []);
 
-    monthManualTxs.forEach(t => {
-      if (t.type === 'expense') {
-        extraExpenses += t.amount;
-        catMap[t.category] = (catMap[t.category] || 0) + t.amount;
-        const isInv = t.category?.toLowerCase() === 'inversion' || isInvestmentAccount(t.account);
-        if (isInv) {
-          extraInvestmentSavings += t.amount;
-          const target = t.subcategory || t.account || 'Inversión';
-          invMap[target] = (invMap[target] || 0) + t.amount;
-        } else {
-          extraLivingExpenses += t.amount;
-          livingCatMap[t.category] = (livingCatMap[t.category] || 0) + t.amount;
-        }
-      } else if (t.type === 'income') {
-        extraIncomes += t.amount;
-        const src = t.payee || t.description || 'Otros';
-        incSourceMap[src] = (incSourceMap[src] || 0) + t.amount;
-      } else if (t.type === 'transfer') {
-        const kind = classifyTransfer(t.fromAccount || t.account, t.toAccount);
-        if (kind === 'investment_contribution') {
-          extraInvestmentSavings += t.amount;
-          const target = t.toAccount || 'Inversión';
-          invMap[target] = (invMap[target] || 0) + t.amount;
-        } else if (kind === 'investment_withdrawal') {
-          extraInvestmentSavings -= t.amount;
-        }
+  // Importar lote de transacciones nuevas desde CSV hacia Firestore en chunks de 400
+  const importCsvTransactions = useCallback(async (newTxs = []) => {
+    if (!newTxs.length) return { imported: 0 };
+    const CHUNK = 400;
+    let imported = 0;
+
+    for (let i = 0; i < newTxs.length; i += CHUNK) {
+      const slice = newTxs.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      for (const tx of slice) {
+        const ref = doc(collection(db, HB_COLLECTION));
+        batch.set(ref, {
+          ...tx,
+          fingerprint: tx.fingerprint || buildTxFingerprint(tx),
+          importedBy: user?.email || '',
+          createdAt: serverTimestamp()
+        });
+        imported++;
       }
-    });
+      await batch.commit();
+    }
 
-    const totalExp = Math.round((base.totalExpenses + extraExpenses) * 100) / 100;
-    const livingExp = Math.round(((base.livingExpenses !== undefined ? base.livingExpenses : base.totalExpenses) + extraLivingExpenses) * 100) / 100;
-    const invSavings = Math.round(((base.investmentSavings || 0) + extraInvestmentSavings) * 100) / 100;
-    const totalInc = Math.round((base.totalIncome + extraIncomes) * 100) / 100;
-    const net = Math.round((totalInc - totalExp) * 100) / 100;
-    const realNet = Math.round((totalInc - livingExp) * 100) / 100;
-    const freeCash = Math.round((totalInc - livingExp - invSavings) * 100) / 100;
-    const rate = totalInc > 0 ? Math.round(((totalInc - totalExp) / totalInc) * 1000) / 10 : 0;
-    const realRate = totalInc > 0 ? Math.round((invSavings / totalInc) * 1000) / 10 : 0;
+    const latestMonth = newTxs
+      .map((t) => (t.date || '').substring(0, 7))
+      .filter(Boolean)
+      .sort()
+      .at(-1);
+    if (latestMonth) setSelectedMonth(latestMonth);
 
-    return {
-      ...base,
-      totalExpenses: totalExp,
-      livingExpenses: livingExp,
-      investmentSavings: invSavings,
-      totalIncome: totalInc,
-      netSavings: net,
-      realNetSavings: realNet,
-      freeCashFlow: freeCash,
-      savingsRate: rate,
-      realSavingsRate: realRate,
-      expensesByCategory: catMap,
-      livingExpensesByCategory: livingCatMap,
-      investmentBySubcategory: invMap,
-      incomeBySource: incSourceMap,
-      expensesCount: (base.expensesCount || 0) + monthManualTxs.filter(t => t.type === 'expense').length,
-      incomesCount: (base.incomesCount || 0) + monthManualTxs.filter(t => t.type === 'income').length
-    };
-  }, [monthlySummaries, selectedMonth, customTransactions]);
+    return { imported };
+  }, [user]);
 
-  // Transacciones completas del mes
+  // Datos consolidados del mes activo
+  const currentMonthData = useMemo(() => {
+    return monthlySummaries.find((m) => m.month === selectedMonth) || createEmptyMonth(selectedMonth);
+  }, [monthlySummaries, selectedMonth]);
+
+  // Transacciones completas del mes activo
   const allCurrentMonthTransactions = useMemo(() => {
     let histExp = [];
     let histInc = [];
     let histTrn = [];
 
     if (fullTransactions) {
-      histExp = (fullTransactions.expenses || []).filter(e => e.date.startsWith(selectedMonth));
-      histInc = (fullTransactions.incomes || []).filter(i => i.date.startsWith(selectedMonth));
-      histTrn = (fullTransactions.transfers || []).filter(t => t.date.startsWith(selectedMonth));
+      histExp = (fullTransactions.expenses || []).filter((e) => e.date.startsWith(selectedMonth));
+      histInc = (fullTransactions.incomes || []).filter((i) => i.date.startsWith(selectedMonth));
+      histTrn = (fullTransactions.transfers || []).filter((t) => t.date.startsWith(selectedMonth));
     } else {
-      histExp = (summaryData.recentExpenses || []).filter(e => e.date.startsWith(selectedMonth));
-      histInc = (summaryData.recentIncomes || []).filter(i => i.date.startsWith(selectedMonth));
-      histTrn = (summaryData.recentTransfers || []).filter(t => t.date.startsWith(selectedMonth));
+      histExp = (summaryData.recentExpenses || []).filter((e) => e.date.startsWith(selectedMonth));
+      histInc = (summaryData.recentIncomes || []).filter((i) => i.date.startsWith(selectedMonth));
+      histTrn = (summaryData.recentTransfers || []).filter((t) => t.date.startsWith(selectedMonth));
     }
 
-    const manual = customTransactions.filter(t => t.date.startsWith(selectedMonth));
+    const manual = customTransactions.filter((t) => (t.date || '').startsWith(selectedMonth));
 
-    const processedHistoricalExpenses = histExp.map(h => {
-      const isInv = (h.category || '').toLowerCase() === 'inversion' || isInvestmentAccount(h.account);
+    const processedHistoricalExpenses = histExp.map((h) => {
+      const isInv = isInvestmentExpense(h);
       return {
         ...h,
         type: 'expense',
@@ -208,7 +398,7 @@ export function HomeBudgetProvider({ children }) {
       };
     });
 
-    const processedHistoricalIncomes = histInc.map(h => ({
+    const processedHistoricalIncomes = histInc.map((h) => ({
       ...h,
       type: 'income',
       poolKind: 'income',
@@ -216,23 +406,33 @@ export function HomeBudgetProvider({ children }) {
       payee: h.description || h.payee || 'Ingreso'
     }));
 
-    const processedHistoricalTransfers = histTrn.map(t => {
-      const transferKind = classifyTransfer(t.fromAccount, t.toAccount);
+    const processedHistoricalTransfers = histTrn.map((t) => {
+      const transferKind = t.isFundingLeg ? 'internal_liquidity' : classifyTransfer(t.fromAccount, t.toAccount);
       return {
         ...t,
         type: 'transfer',
-        poolKind: transferKind === 'investment_contribution' ? 'investment' : (transferKind === 'investment_withdrawal' ? 'investment_withdrawal' : 'internal'),
+        poolKind:
+          transferKind === 'investment_contribution'
+            ? 'investment'
+            : transferKind === 'investment_withdrawal'
+            ? 'investment_withdrawal'
+            : 'internal',
         account: t.fromAccount,
         displayCategory: transferKind === 'investment_contribution' ? 'Aporte Inversión' : 'Traspaso Interno'
       };
     });
 
-    const processedManual = manual.map(m => {
+    const processedManual = manual.map((m) => {
       if (m.type === 'transfer') {
-        const transferKind = classifyTransfer(m.fromAccount || m.account, m.toAccount);
+        const transferKind = m.isFundingLeg ? 'internal_liquidity' : classifyTransfer(m.fromAccount || m.account, m.toAccount);
         return {
           ...m,
-          poolKind: transferKind === 'investment_contribution' ? 'investment' : (transferKind === 'investment_withdrawal' ? 'investment_withdrawal' : 'internal'),
+          poolKind:
+            transferKind === 'investment_contribution'
+              ? 'investment'
+              : transferKind === 'investment_withdrawal'
+              ? 'investment_withdrawal'
+              : 'internal',
           displayCategory: transferKind === 'investment_contribution' ? 'Aporte Inversión' : 'Traspaso Interno'
         };
       }
@@ -240,10 +440,11 @@ export function HomeBudgetProvider({ children }) {
         return {
           ...m,
           poolKind: 'income',
-          displayCategory: 'Ingreso'
+          displayCategory: 'Ingreso',
+          payee: m.description || m.payee || 'Ingreso'
         };
       }
-      const isInv = (m.category || '').toLowerCase() === 'inversion' || isInvestmentAccount(m.account);
+      const isInv = isInvestmentExpense(m);
       return {
         ...m,
         poolKind: isInv ? 'investment' : 'living',
@@ -251,14 +452,12 @@ export function HomeBudgetProvider({ children }) {
       };
     });
 
-    const combined = [
+    return [
       ...processedManual,
       ...processedHistoricalExpenses,
       ...processedHistoricalIncomes,
       ...processedHistoricalTransfers
-    ];
-
-    return combined.sort((a, b) => b.date.localeCompare(a.date));
+    ].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   }, [selectedMonth, customTransactions, fullTransactions]);
 
   // Modales
@@ -275,14 +474,13 @@ export function HomeBudgetProvider({ children }) {
   const closeQuickAdd = () => setIsQuickAddOpen(false);
 
   // Cuentas agrupadas
-  const groupedAccounts = useMemo(() => {
-    return groupAccountsByPool(summaryData.accounts || []);
-  }, []);
+  const groupedAccounts = useMemo(() => groupAccountsByPool(summaryData.accounts || []), []);
 
   return (
     <HomeBudgetContext.Provider
       value={{
         summaryData,
+        fullTransactions,
         monthlySummaries,
         yearlySummaries,
         allMonths,
@@ -295,7 +493,11 @@ export function HomeBudgetProvider({ children }) {
         setViewMode,
         toggleViewMode,
         customTransactions,
+        firestoreSynced,
+        existingFingerprints,
         handleSaveTransaction,
+        handleDeleteCustomTransaction,
+        importCsvTransactions,
         currentMonthData,
         allCurrentMonthTransactions,
         groupedAccounts,

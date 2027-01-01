@@ -1,38 +1,69 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import AppLayout from '../components/layout/AppLayout';
 import { useAuthContext } from '../context/AuthContext';
 import { useAccounts } from '../context/AccountsContext';
 import { useProperties } from '../context/PropertiesContext';
 import { useVehicles, estimateCurrentValue } from '../context/VehiclesContext';
 import { useLoyalty, LOYALTY_GROUPS } from '../context/LoyaltyContext';
+import UsersAdminTab from '../components/admin/UsersAdminTab';
 
-const TABS = ['Perfil y Acceso', 'Cuentas', 'Tarjetas de Crédito', 'Programas de Lealtad', 'Vehículos', 'Propiedades'];
+const TABS = ['Perfil y Acceso', 'Usuarios y Acceso', 'Cuentas', 'Programas de Lealtad', 'Vehículos', 'Propiedades'];
 
 export default function Configuracion() {
-  const { user, logout } = useAuthContext();
+  const { user, profile: authProfile, logout, updateOwnProfile, sendResetPassword } = useAuthContext();
   const { accounts, addAccount, updateAccount, toggleAccountActive, deleteAccount } = useAccounts();
   const { properties, addProperty, updateProperty, deleteProperty } = useProperties();
   const { vehicles, addVehicle, updateVehicle, deleteVehicle } = useVehicles();
   const { programs, addProgram, updateProgram, deleteProgram } = useLoyalty();
   const [activeTab, setActiveTab] = useState(TABS[0]);
   const [editingProfile, setEditingProfile] = useState(false);
+  const [profileAlert, setProfileAlert] = useState(null);
   const [profile, setProfile] = useState({
-    firstName: user?.displayName?.split(' ')[0] || 'Eleanor',
-    lastName: user?.displayName?.split(' ')[1] || 'Vance',
-    email: user?.email || 'e.vance@familyoffice.co',
-    phone: '+1 (555) 019-2834',
-    timezone: 'Hora del Este (EE. UU. y Canadá)',
+    fullName: authProfile?.fullName || user?.displayName || '',
+    alias: authProfile?.alias || '',
+    email: user?.email || '',
+    phone: authProfile?.phone || '',
+    timezone: authProfile?.timezone || 'América/Panamá (EST)',
   });
+
+  useEffect(() => {
+    setProfile({
+      fullName: authProfile?.fullName || user?.displayName || '',
+      alias: authProfile?.alias || '',
+      email: user?.email || authProfile?.email || '',
+      phone: authProfile?.phone || '',
+      timezone: authProfile?.timezone || 'América/Panamá (EST)',
+    });
+  }, [authProfile, user]);
+
+  const showProfileAlert = (msg, type = 'success') => {
+    setProfileAlert({ msg, type });
+    setTimeout(() => setProfileAlert(null), 4000);
+  };
 
   const handleProfileChange = (e) => {
     const { name, value } = e.target;
     setProfile((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
-    console.warn('Guardar perfil: pendiente de conectar con Firestore', profile);
-    setEditingProfile(false);
+    try {
+      await updateOwnProfile(profile);
+      setEditingProfile(false);
+      showProfileAlert('Perfil guardado correctamente en Firestore.');
+    } catch (err) {
+      showProfileAlert(err.message || 'No se pudo guardar el perfil.', 'error');
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    try {
+      await sendResetPassword(user?.email);
+      showProfileAlert(`Se envió un correo para cambiar tu contraseña a ${user?.email}.`);
+    } catch (err) {
+      showProfileAlert(err.message || 'No se pudo enviar el correo.', 'error');
+    }
   };
 
   // ── Accounts tab state ──────────────────────────────────────────
@@ -232,15 +263,28 @@ export default function Configuracion() {
         </nav>
       </div>
 
-      {activeTab === 'Perfil y Acceso' ? (
+      {activeTab === 'Usuarios y Acceso' ? (
+        <UsersAdminTab />
+      ) : activeTab === 'Perfil y Acceso' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter">
           {/* Left Column: Personal Info Form */}
           <div className="col-span-1 lg:col-span-8 bg-surface-container-lowest border border-outline-variant rounded p-lg shadow-sm">
+            {profileAlert && (
+              <div
+                className={`mb-md p-sm rounded border text-body-sm ${
+                  profileAlert.type === 'error'
+                    ? 'bg-error-container border-error text-error'
+                    : 'bg-secondary-container/20 border-secondary text-on-secondary-container'
+                }`}
+              >
+                {profileAlert.msg}
+              </div>
+            )}
             <div className="flex justify-between items-start mb-md">
               <div>
-                <h3 className="font-headline-md text-headline-md text-on-surface">Perfil del Administrador</h3>
+                <h3 className="font-headline-md text-headline-md text-on-surface">Tu Perfil</h3>
                 <p className="font-body-sm text-body-sm text-on-surface-variant">
-                  Actualice sus datos personales y de contacto.
+                  Actualice sus datos personales sincronizados con Firestore.
                 </p>
               </div>
               <button
@@ -254,23 +298,24 @@ export default function Configuracion() {
             <form className="space-y-md" onSubmit={handleSaveProfile}>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-md">
                 <div className="space-y-xs">
-                  <label className="font-label-sm text-label-sm font-bold text-on-surface">Nombre</label>
+                  <label className="font-label-sm text-label-sm font-bold text-on-surface">Nombre Completo</label>
                   <input
                     className="w-full h-10 px-sm border border-outline-variant rounded bg-surface-container-lowest focus:border-[#3B82F6] focus:ring-1 focus:ring-[#3B82F6] outline-none transition-all text-body-sm disabled:bg-surface-container-low"
-                    name="firstName"
+                    name="fullName"
                     type="text"
-                    value={profile.firstName}
+                    value={profile.fullName}
                     onChange={handleProfileChange}
                     readOnly={!editingProfile}
                   />
                 </div>
                 <div className="space-y-xs">
-                  <label className="font-label-sm text-label-sm font-bold text-on-surface">Apellido</label>
+                  <label className="font-label-sm text-label-sm font-bold text-on-surface">Alias / Iniciales</label>
                   <input
                     className="w-full h-10 px-sm border border-outline-variant rounded bg-surface-container-lowest focus:border-[#3B82F6] focus:ring-1 focus:ring-[#3B82F6] outline-none transition-all text-body-sm"
-                    name="lastName"
+                    name="alias"
                     type="text"
-                    value={profile.lastName}
+                    placeholder="Ej. R.A."
+                    value={profile.alias}
                     onChange={handleProfileChange}
                     readOnly={!editingProfile}
                   />
@@ -279,12 +324,11 @@ export default function Configuracion() {
               <div className="space-y-xs">
                 <label className="font-label-sm text-label-sm font-bold text-on-surface">Correo Electrónico</label>
                 <input
-                  className="w-full h-10 px-sm border border-outline-variant rounded bg-surface-container-lowest focus:border-[#3B82F6] focus:ring-1 focus:ring-[#3B82F6] outline-none transition-all text-body-sm"
+                  className="w-full h-10 px-sm border border-outline-variant rounded bg-surface-container-low text-on-surface-variant outline-none transition-all text-body-sm"
                   name="email"
                   type="email"
                   value={profile.email}
-                  onChange={handleProfileChange}
-                  readOnly={!editingProfile}
+                  readOnly
                 />
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-md">
@@ -294,6 +338,7 @@ export default function Configuracion() {
                     className="w-full h-10 px-sm border border-outline-variant rounded bg-surface-container-lowest focus:border-[#3B82F6] focus:ring-1 focus:ring-[#3B82F6] outline-none transition-all text-body-sm"
                     name="phone"
                     type="tel"
+                    placeholder="+507 ..."
                     value={profile.phone}
                     onChange={handleProfileChange}
                     readOnly={!editingProfile}
@@ -308,6 +353,7 @@ export default function Configuracion() {
                     onChange={handleProfileChange}
                     disabled={!editingProfile}
                   >
+                    <option>América/Panamá (EST)</option>
                     <option>Hora del Este (EE. UU. y Canadá)</option>
                     <option>Hora del Pacífico (EE. UU. y Canadá)</option>
                   </select>
@@ -329,7 +375,7 @@ export default function Configuracion() {
             <div className="bg-surface-container-lowest border border-outline-variant rounded p-lg shadow-sm">
               <h3 className="font-headline-lg-mobile text-headline-lg-mobile text-on-surface mb-sm">Seguridad</h3>
               <p className="font-body-sm text-body-sm text-on-surface-variant mb-md">
-                Administre su contraseña y métodos de autenticación multifactor.
+                Restablece tu contraseña o gestiona el acceso familiar desde la pestaña Usuarios y Acceso.
               </p>
               <div className="space-y-sm">
                 <div className="flex items-center justify-between p-sm border border-outline-variant rounded bg-surface">
@@ -337,22 +383,22 @@ export default function Configuracion() {
                     <span className="material-symbols-outlined text-outline">password</span>
                     <div>
                       <p className="font-label-md text-on-surface">Contraseña</p>
-                      <p className="font-body-sm text-outline text-[12px]">Cambiada hace 3 meses</p>
+                      <p className="font-body-sm text-outline text-[12px]">Firebase Authentication</p>
                     </div>
                   </div>
-                  <button type="button" className="text-secondary font-label-md hover:underline">
-                    Actualizar
+                  <button type="button" onClick={handlePasswordReset} className="text-secondary font-label-md hover:underline">
+                    Restablecer
                   </button>
                 </div>
                 <div className="flex items-center justify-between p-sm border border-outline-variant rounded bg-surface">
                   <div className="flex items-center gap-sm">
-                    <span className="material-symbols-outlined text-secondary">verified_user</span>
+                    <span className="material-symbols-outlined text-secondary">group</span>
                     <div>
-                      <p className="font-label-md text-on-surface">Autenticación de Dos Factores</p>
-                      <p className="font-body-sm text-secondary text-[12px]">Habilitado (App)</p>
+                      <p className="font-label-md text-on-surface">Usuarios Familiares</p>
+                      <p className="font-body-sm text-secondary text-[12px]">Roles y aprobaciones</p>
                     </div>
                   </div>
-                  <button type="button" className="text-secondary font-label-md hover:underline">
+                  <button type="button" onClick={() => setActiveTab('Usuarios y Acceso')} className="text-secondary font-label-md hover:underline">
                     Administrar
                   </button>
                 </div>
@@ -365,7 +411,7 @@ export default function Configuracion() {
               </h4>
               <div className="space-y-xs font-body-sm text-body-sm text-on-surface-variant">
                 <p>
-                  Correo: <span className="text-on-surface">{user?.email || 'e.vance@familyoffice.co'}</span>
+                  Correo: <span className="text-on-surface">{user?.email || '—'}</span>
                 </p>
               </div>
               <button

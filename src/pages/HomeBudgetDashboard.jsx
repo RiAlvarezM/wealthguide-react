@@ -6,6 +6,7 @@ import SemicircleGauge from '../components/homebudget/SemicircleGauge';
 import BeneficiariosModal from '../components/homebudget/BeneficiariosModal';
 import CuentasModal from '../components/homebudget/CuentasModal';
 import ConciliacionFinDeMesModal from '../components/homebudget/ConciliacionFinDeMesModal';
+import ImportCsvModal from '../components/homebudget/ImportCsvModal';
 import QuickExpenseModal from '../components/gastos/QuickExpenseModal';
 import { useHomeBudget } from '../context/HomeBudgetContext';
 import { useTheme } from '../context/ThemeContext';
@@ -72,26 +73,34 @@ export default function HomeBudgetDashboard() {
     isBeneficiariosOpen,
     setIsBeneficiariosOpen,
     isCuentasOpen,
-    setIsCuentasOpen
+    setIsCuentasOpen,
+    existingFingerprints,
+    importCsvTransactions,
+    firestoreSynced
   } = useHomeBudget();
 
   const [isConciliacionOpen, setIsConciliacionOpen] = useState(false);
+  const [isImportCsvOpen, setIsImportCsvOpen] = useState(false);
 
   const isReconciled = useMemo(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('wealthguide_reconciled_months') || '{}');
       return Boolean(saved[selectedMonth]);
-    } catch (e) {
+    } catch {
       return false;
     }
   }, [selectedMonth, isConciliacionOpen]);
 
-  // Presupuesto mensual objetivo del ciclo
+  // Presupuesto mensual de gastos de vida (excluye Inversion y SIACAP)
   const monthlyBudget = useMemo(() => {
-    // Estimación mensual del ciclo basada en el presupuesto asignado (~$11,500/mes)
-    const base = 11500;
-    return base;
-  }, []);
+    const livingBudgets = (summaryData.budgets || []).filter(
+      (b) => (b.category || '').toLowerCase() !== 'inversion' && !(b.subcategory || '').toLowerCase().includes('siacap')
+    );
+    const totalHist = livingBudgets.reduce((s, b) => s + (Number(b.budgetAmount) || 0), 0);
+    const months = summaryData.monthlySummaries?.length || 102;
+    const avg = months > 0 ? Math.round((totalHist / months) * 100) / 100 : 0;
+    return avg > 0 ? avg : 11500;
+  }, [summaryData]);
 
   // Gasto del mes según modo (2 Bolsas vs Clásico)
   const evaluatedExpenses = useMemo(() => {
@@ -442,42 +451,93 @@ export default function HomeBudgetDashboard() {
 
       </div>
 
-      {/* Banner Destacado: Tu Ahorro Real en Inversión (Separado de Gastos) */}
-      <div className="bg-gradient-to-r from-teal-500/10 via-emerald-500/10 to-teal-500/5 border border-teal-500/20 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-teal-600 text-white flex items-center justify-center font-bold shadow-sm shrink-0">
-            <span className="material-symbols-outlined text-xl">trending_up</span>
+      {/* Banner Destacado: Flujo de Caja Real (Ingresos − Gastos de Vida − Inversiones = Caja Libre) */}
+      <div className="bg-gradient-to-r from-teal-500/10 via-emerald-500/10 to-teal-500/5 border border-teal-500/20 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-teal-600 text-white flex items-center justify-center font-bold shadow-sm shrink-0">
+              <span className="material-symbols-outlined text-xl">trending_up</span>
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-teal-900 dark:text-teal-200 uppercase tracking-wider">
+                  Flujo de Caja Real ({formatMonthLabel(selectedMonth)})
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300">
+                  Inversiones + SIACAP separados de Gastos
+                </span>
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                Tasa de ahorro operativo real:{' '}
+                <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                  {(currentMonthData.operatingSavingsRate ?? 0).toFixed(1)}%
+                </span>{' '}
+                • Tasa invertida:{' '}
+                <span className="font-bold text-teal-600 dark:text-teal-400">
+                  {(currentMonthData.realSavingsRate ?? 0).toFixed(1)}%
+                </span>
+              </div>
+            </div>
           </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-bold text-teal-900 dark:text-teal-200 uppercase tracking-wider">
-                Tu Ahorro Real en Inversión ({formatMonthLabel(selectedMonth)})
-              </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300">
-                Separado de Gastos de Vida
-              </span>
-            </div>
-            <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-              Tasa de ahorro real este mes: <span className="font-bold text-teal-600 dark:text-teal-400">{currentMonthData.realSavingsRate.toFixed(1)}%</span> de tus ingresos
-            </div>
+
+          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+            <button
+              type="button"
+              onClick={() => setIsImportCsvOpen(true)}
+              className="px-3 py-2 bg-white dark:bg-zinc-900 border border-teal-300 dark:border-teal-800 hover:bg-teal-50 dark:hover:bg-teal-950/50 text-teal-700 dark:text-teal-300 text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <span className="material-symbols-outlined text-sm">upload_file</span>
+              <span>Importar CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCuentasOpen(true)}
+              className="px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors whitespace-nowrap"
+            >
+              Ver Aportes
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
-          <div className="text-right">
-            <div className="text-xs text-slate-400 font-medium">Aportado a Brokers/Jubilación</div>
-            <div className="text-xl sm:text-2xl font-black text-teal-600 dark:text-teal-400 font-mono">
-              +{formatCurrency(currentMonthData.investmentSavings || 0)}
+        {/* Cascada 4 pasos: Ingresos -> Gastos Reales -> Flujo Real -> Inversiones -> Caja Libre */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 pt-1">
+          <div className="bg-white/80 dark:bg-zinc-900/80 border border-slate-200/70 dark:border-zinc-800 rounded-xl p-3">
+            <div className="text-[10px] font-bold uppercase text-slate-400">1. Ingresos</div>
+            <div className="text-base sm:text-lg font-black text-emerald-600 dark:text-emerald-400 font-mono mt-0.5">
+              +{formatCurrency(currentMonthData.totalIncome || 0)}
             </div>
+            <div className="text-[10px] text-slate-400">− {formatCurrency(currentMonthData.livingExpenses || 0)} gastos vida</div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsCuentasOpen(true)}
-            className="px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors whitespace-nowrap"
-          >
-            Ver Aportes
-          </button>
+          <div className="bg-white/80 dark:bg-zinc-900/80 border border-slate-200/70 dark:border-zinc-800 rounded-xl p-3">
+            <div className="text-[10px] font-bold uppercase text-slate-400">2. Excedente Real</div>
+            <div className={`text-base sm:text-lg font-black font-mono mt-0.5 ${
+              (currentMonthData.realNetSavings || 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+            }`}>
+              {(currentMonthData.realNetSavings || 0) >= 0 ? '+' : ''}
+              {formatCurrency(currentMonthData.realNetSavings || 0)}
+            </div>
+            <div className="text-[10px] text-slate-400">Ingresos − Gastos Reales</div>
+          </div>
+
+          <div className="bg-white/80 dark:bg-zinc-900/80 border border-slate-200/70 dark:border-zinc-800 rounded-xl p-3">
+            <div className="text-[10px] font-bold uppercase text-teal-600 dark:text-teal-400">3. Inversiones</div>
+            <div className="text-base sm:text-lg font-black text-teal-600 dark:text-teal-400 font-mono mt-0.5">
+              {formatCurrency(currentMonthData.investmentSavings || 0)}
+            </div>
+            <div className="text-[10px] text-slate-400">Jubilación, Brokers, SIACAP</div>
+          </div>
+
+          <div className="bg-white/80 dark:bg-zinc-900/80 border border-slate-200/70 dark:border-zinc-800 rounded-xl p-3">
+            <div className="text-[10px] font-bold uppercase text-slate-400">4. Caja Libre Neta</div>
+            <div className={`text-base sm:text-lg font-black font-mono mt-0.5 ${
+              (currentMonthData.freeCashFlow || 0) >= 0 ? 'text-sky-600 dark:text-sky-400' : 'text-rose-600 dark:text-rose-400'
+            }`}>
+              {(currentMonthData.freeCashFlow || 0) >= 0 ? '+' : ''}
+              {formatCurrency(currentMonthData.freeCashFlow || 0)}
+            </div>
+            <div className="text-[10px] text-slate-400">Excedente − Inversiones</div>
+          </div>
         </div>
       </div>
 
@@ -560,7 +620,15 @@ export default function HomeBudgetDashboard() {
             Perfil: Familia Álvarez Gamboa
           </span>
           <span className="hidden sm:inline">•</span>
-          <span className="hidden sm:inline">101 meses de historia</span>
+          <span className="hidden sm:inline">
+            {monthlySummaries.length} meses ({summaryData.stats?.minDate?.slice(0, 7) || '2018-07'} → {allMonths[allMonths.length - 1] || '2026-12'})
+          </span>
+          {firestoreSynced && (
+            <>
+              <span className="hidden sm:inline">•</span>
+              <span className="hidden sm:inline text-emerald-600 dark:text-emerald-400 font-semibold">Firestore en vivo</span>
+            </>
+          )}
           <span className="hidden sm:inline">•</span>
           {isReconciled ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-200/50 text-[11px]">
@@ -657,6 +725,13 @@ export default function HomeBudgetDashboard() {
       <ConciliacionFinDeMesModal
         isOpen={isConciliacionOpen}
         onClose={() => setIsConciliacionOpen(false)}
+      />
+
+      <ImportCsvModal
+        isOpen={isImportCsvOpen}
+        onClose={() => setIsImportCsvOpen(false)}
+        existingFingerprints={existingFingerprints}
+        onImport={importCsvTransactions}
       />
     </AppLayout>
   );

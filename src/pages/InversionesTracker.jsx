@@ -33,10 +33,10 @@ export default function InversionesTracker() {
   const isDark = theme === 'dark';
 
   const { accounts } = useAccounts();
-  const { summaryData } = useHomeBudget();
+  const { summaryData, fullTransactions } = useHomeBudget();
 
-  const allExpenses = summaryData?.rawExpenses || [];
-  const allTransfers = summaryData?.rawTransfers || [];
+  const allExpenses = fullTransactions?.expenses || summaryData?.recentExpenses || [];
+  const allTransfers = fullTransactions?.transfers || summaryData?.recentTransfers || [];
 
   // Filtro de categoría: 'all', 'inversiones', 'jubilacion'
   const [filterCategory, setFilterCategory] = useState('all');

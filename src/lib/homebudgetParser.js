@@ -11,7 +11,27 @@
  * and pre-computes monthly and yearly aggregates for high-performance dashboard charts.
  */
 
-import { isInvestmentAccount, classifyTransaction, classifyTransfer } from './accountClassification.js';
+import { isInvestmentExpense, classifyTransfer } from './accountClassification.js';
+
+function daysBetweenIso(d1, d2) {
+  const t1 = Date.parse(`${d1}T00:00:00Z`);
+  const t2 = Date.parse(`${d2}T00:00:00Z`);
+  if (Number.isNaN(t1) || Number.isNaN(t2)) return 999;
+  return Math.abs(Math.round((t1 - t2) / 86400000));
+}
+
+export function buildTxFingerprint(tx) {
+  const type = tx.type || 'expense';
+  const date = (tx.date || '').trim();
+  const amt = (Number(tx.amount) || 0).toFixed(2);
+  if (type === 'income') {
+    return `inc|${date}|${(tx.description || tx.payee || '').trim().toLowerCase()}|${amt}|${(tx.account || '').trim().toLowerCase()}`;
+  }
+  if (type === 'transfer') {
+    return `trn|${date}|${(tx.fromAccount || tx.account || '').trim().toLowerCase()}|${(tx.toAccount || '').trim().toLowerCase()}|${amt}`;
+  }
+  return `exp|${date}|${(tx.category || '').trim().toLowerCase()}|${(tx.subcategory || '').trim().toLowerCase()}|${amt}|${(tx.account || '').trim().toLowerCase()}`;
+}
 
 export function parseCsvRows(text) {
   if (!text) return [];
@@ -244,6 +264,7 @@ export function parseHomeBudgetCsv(csvText) {
 
   // Acumulador histórico de aportes por destino de inversión
   const cumulativeInvestmentByTarget = {};
+  const investmentExpenseIndex = [];
 
   for (const exp of expenses) {
     const month = exp.date.substring(0, 7);
@@ -253,12 +274,19 @@ export function parseHomeBudgetCsv(csvText) {
 
     const cat = exp.category || 'Otros';
     const sub = exp.subcategory || 'General';
-    const isInvestment = cat.toLowerCase() === 'inversion' || isInvestmentAccount(exp.account);
+    const isInvestment = isInvestmentExpense(exp);
 
     if (isInvestment) {
       m.investmentSavings = Math.round((m.investmentSavings + exp.amount) * 100) / 100;
       m.investmentBySubcategory[sub] = Math.round(((m.investmentBySubcategory[sub] || 0) + exp.amount) * 100) / 100;
       cumulativeInvestmentByTarget[sub] = Math.round(((cumulativeInvestmentByTarget[sub] || 0) + exp.amount) * 100) / 100;
+      investmentExpenseIndex.push({
+        date: exp.date,
+        account: (exp.account || '').trim().toLowerCase(),
+        subcategory: sub.trim().toLowerCase(),
+        amount: exp.amount,
+        matched: false
+      });
     } else {
       m.livingExpenses = Math.round((m.livingExpenses + exp.amount) * 100) / 100;
       m.livingExpensesByCategory[cat] = Math.round(((m.livingExpensesByCategory[cat] || 0) + exp.amount) * 100) / 100;
@@ -287,6 +315,8 @@ export function parseHomeBudgetCsv(csvText) {
     m.incomeBySource[src] = Math.round(((m.incomeBySource[src] || 0) + inc.amount) * 100) / 100;
   }
 
+  let deduplicatedInvestmentTransfers = 0;
+
   for (const trn of transfers) {
     const month = trn.date.substring(0, 7);
     const m = getMonthObj(month);
@@ -294,10 +324,28 @@ export function parseHomeBudgetCsv(csvText) {
 
     const transferType = classifyTransfer(trn.fromAccount, trn.toAccount);
     if (transferType === 'investment_contribution') {
-      m.investmentSavings = Math.round((m.investmentSavings + trn.amount) * 100) / 100;
-      const target = trn.toAccount || 'Inversión';
-      m.investmentBySubcategory[target] = Math.round(((m.investmentBySubcategory[target] || 0) + trn.amount) * 100) / 100;
-      cumulativeInvestmentByTarget[target] = Math.round(((cumulativeInvestmentByTarget[target] || 0) + trn.amount) * 100) / 100;
+      // Evitar doble conteo cuando existe un gasto en categoría Inversión sobre la misma cuenta destino (±5 días y ±$1)
+      const targetNorm = (trn.toAccount || '').trim().toLowerCase();
+      const matchedExp = investmentExpenseIndex.find(
+        (ie) =>
+          !ie.matched &&
+          (ie.account === targetNorm || ie.subcategory === targetNorm) &&
+          Math.abs(ie.amount - trn.amount) <= 1.0 &&
+          daysBetweenIso(ie.date, trn.date) <= 5
+      );
+
+      if (matchedExp) {
+        matchedExp.matched = true;
+        trn.isFundingLeg = true;
+        deduplicatedInvestmentTransfers++;
+        m.internalTransfersCount++;
+        m.internalTransfersAmount = Math.round((m.internalTransfersAmount + trn.amount) * 100) / 100;
+      } else {
+        m.investmentSavings = Math.round((m.investmentSavings + trn.amount) * 100) / 100;
+        const target = trn.toAccount || 'Inversión';
+        m.investmentBySubcategory[target] = Math.round(((m.investmentBySubcategory[target] || 0) + trn.amount) * 100) / 100;
+        cumulativeInvestmentByTarget[target] = Math.round(((cumulativeInvestmentByTarget[target] || 0) + trn.amount) * 100) / 100;
+      }
     } else if (transferType === 'investment_withdrawal') {
       m.investmentSavings = Math.round((m.investmentSavings - trn.amount) * 100) / 100;
     } else {
@@ -306,7 +354,7 @@ export function parseHomeBudgetCsv(csvText) {
     }
   }
 
-  // Calculate netSavings, realSavingsRate & freeCashFlow per month
+  // Calculate netSavings, realSavingsRate (tasa de inversión), operatingSavingsRate (tasa de ahorro real) & freeCashFlow per month
   const monthlySummaries = Object.values(monthlyMap).sort((a, b) => a.month.localeCompare(b.month));
   for (const m of monthlySummaries) {
     m.netSavings = Math.round((m.totalIncome - m.totalExpenses) * 100) / 100;
@@ -316,12 +364,16 @@ export function parseHomeBudgetCsv(csvText) {
       m.savingsRate = m.totalExpenses > 0 ? -100 : 0;
     }
 
-    // 2-Pool normalized metrics
+    // Flujo de Caja Real (2 Bolsas):
+    // Excedente Real = Ingresos - Gastos de Vida (sin inversiones)
+    // Caja Libre     = Excedente Real - Aportes a Inversión
     m.realNetSavings = Math.round((m.totalIncome - m.livingExpenses) * 100) / 100;
     m.freeCashFlow = Math.round((m.totalIncome - m.livingExpenses - m.investmentSavings) * 100) / 100;
     if (m.totalIncome > 0) {
+      m.operatingSavingsRate = Math.round((m.realNetSavings / m.totalIncome) * 1000) / 10;
       m.realSavingsRate = Math.round((m.investmentSavings / m.totalIncome) * 1000) / 10;
     } else {
+      m.operatingSavingsRate = 0;
       m.realSavingsRate = 0;
     }
   }
@@ -382,11 +434,19 @@ export function parseHomeBudgetCsv(csvText) {
     yr.monthlyAvgIncome = yr.monthsCount > 0 ? Math.round((yr.totalIncome / yr.monthsCount) * 100) / 100 : 0;
   }
 
-  // Overall Stats
-  const totalExp = Math.round(expenses.reduce((s, e) => s + e.amount, 0) * 100) / 100;
-  const totalInc = Math.round(incomes.reduce((s, i) => s + i.amount, 0) * 100) / 100;
-  const totalInv = Math.round(Object.values(cumulativeInvestmentByTarget).reduce((s, v) => s + v, 0) * 100) / 100;
-  const totalLiving = Math.round((totalExp - totalInv) * 100) / 100;
+  // Overall Stats (sumados directamente desde monthlySummaries para evitar desfasajes por transferencias)
+  const totalExp = Math.round(monthlySummaries.reduce((s, m) => s + m.totalExpenses, 0) * 100) / 100;
+  const totalLiving = Math.round(monthlySummaries.reduce((s, m) => s + m.livingExpenses, 0) * 100) / 100;
+  const totalInv = Math.round(monthlySummaries.reduce((s, m) => s + m.investmentSavings, 0) * 100) / 100;
+  const totalInc = Math.round(monthlySummaries.reduce((s, m) => s + m.totalIncome, 0) * 100) / 100;
+  const realNetSurplus = Math.round((totalInc - totalLiving) * 100) / 100;
+  const freeCashFlowTotal = Math.round((totalInc - totalLiving - totalInv) * 100) / 100;
+
+  const allDates = [
+    ...expenses.map((e) => e.date),
+    ...incomes.map((i) => i.date),
+    ...transfers.map((t) => t.date)
+  ].filter(Boolean).sort();
 
   return {
     expenses,
@@ -406,12 +466,17 @@ export function parseHomeBudgetCsv(csvText) {
       totalInvestmentSavings: totalInv,
       totalIncome: totalInc,
       netSavings: Math.round((totalInc - totalExp) * 100) / 100,
+      realNetSavings: realNetSurplus,
+      freeCashFlow: freeCashFlowTotal,
+      operatingSavingsRate: totalInc > 0 ? Math.round((realNetSurplus / totalInc) * 1000) / 10 : 0,
       realSavingsRate: totalInc > 0 ? Math.round((totalInv / totalInc) * 1000) / 10 : 0,
+      deduplicatedInvestmentTransfers,
       expensesCount: expenses.length,
       incomesCount: incomes.length,
       transfersCount: transfers.length,
-      minDate: expenses[0]?.date || '',
-      maxDate: expenses[expenses.length - 1]?.date || ''
+      monthsCount: monthlySummaries.length,
+      minDate: allDates[0] || '',
+      maxDate: allDates[allDates.length - 1] || ''
     }
   };
 }

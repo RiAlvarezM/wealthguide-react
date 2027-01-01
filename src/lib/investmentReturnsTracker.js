@@ -175,9 +175,11 @@ function clean(str = '') {
 export function computeInvestmentContributions(allExpenses = [], allTransfers = []) {
   const contributionsByAccount = {};
 
-  // 1. Analizar gastos en categoría "Inversión"
+  // 1. Analizar gastos en categoría "Inversión" o subcategoría SIACAP
   for (const exp of allExpenses) {
-    if (clean(exp.category) !== 'inversion') continue;
+    const isInvCat = clean(exp.category) === 'inversion';
+    const isSiacap = clean(exp.subcategory || '').includes('siacap');
+    if (!isInvCat && !isSiacap) continue;
     const subClean = clean(exp.subcategory || '');
     const amount = Number(exp.amount) || 0;
     if (amount <= 0) continue;

@@ -25,10 +25,12 @@ export const KNOWN_INVESTMENT_ACCOUNTS = [
 ];
 
 // Subcategorías de Inversión que representan aportes patrimoniales
+// Incluye SIACAP (que en HomeBudget suele registrarse bajo Impuestos)
 export const INVESTMENT_SUBCATEGORIES = [
   'Jubilación EDIOACC',
   'Aportes EDIOACC',
   'Jubilación Profuturo',
+  'SIACAP',
   'Fortesza',
   'Paullier',
   'Interactive brokers',
@@ -43,6 +45,20 @@ export const INVESTMENT_SUBCATEGORIES = [
   'QuAI',
   'MMG'
 ];
+
+/**
+ * Determina si un gasto de HomeBudget es realmente un aporte de inversión / jubilación
+ * (NO basta con que se haya pagado desde una cuenta de inversión: un almuerzo o seguro
+ * pagado con Schwab/MiAngel sigue siendo gasto de vida real).
+ */
+export function isInvestmentExpense(tx) {
+  if (!tx) return false;
+  const cat = (tx.category || '').trim().toLowerCase();
+  const sub = (tx.subcategory || '').trim().toLowerCase();
+  if (cat === 'inversion' || cat === 'inversión') return true;
+  if (sub.includes('siacap')) return true;
+  return false;
+}
 
 /**
  * Determina a qué bolsa pertenece una cuenta
@@ -96,12 +112,7 @@ export function classifyTransaction(tx) {
     return classifyTransfer(tx.account || tx.fromAccount, tx.toAccount);
   }
 
-  // Si es un gasto registrado históricamente en HomeBudget bajo categoría "Inversion"
-  // o destinado a una cuenta de inversión
-  const isInvCategory = (tx.category || '').trim().toLowerCase() === 'inversion';
-  const isInvAccount = isInvestmentAccount(tx.account);
-
-  if (isInvCategory || isInvAccount) {
+  if (isInvestmentExpense(tx)) {
     return 'investment_contribution'; // Reclasificado: es tu Ahorro / Inversión
   }
 

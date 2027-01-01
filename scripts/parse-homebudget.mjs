@@ -13,7 +13,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-const csvPath = path.join(rootDir, 'local-data', 'homebudget', 'Report (16).csv');
+const argPath = process.argv[2];
+const defaultCandidates = [
+  path.join(rootDir, 'data', 'data_completa.csv'),
+  path.join(rootDir, 'local-data', 'homebudget', 'Report (16).csv')
+];
+const csvPath = argPath
+  ? path.resolve(rootDir, argPath)
+  : (defaultCandidates.find((p) => fs.existsSync(p)) || defaultCandidates[0]);
 const outSummaryPath = path.join(rootDir, 'src', 'data', 'homebudgetSummary.json');
 const publicDataDir = path.join(rootDir, 'public', 'data');
 const fullTransactionsPath = path.join(publicDataDir, 'homebudgetTransactions.json');

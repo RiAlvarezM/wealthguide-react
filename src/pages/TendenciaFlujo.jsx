@@ -101,53 +101,75 @@ export default function TendenciaFlujo() {
     return monthlySummaries.slice(startIdx, targetIdx);
   }, [monthlySummaries, selectedMonth]);
 
-  // Chart Data para 12 Month Trend
+  // Chart Data para 12 Month Trend o Análisis Histórico Plurianual
   const trendChartData = useMemo(() => {
-    const labels = trend12Months.map(m => {
-      const [y, mm] = m.month.split('-');
-      return `${MONTH_NAMES[parseInt(mm, 10) - 1].substring(0, 3)} ${y.slice(2)}`;
-    });
+    const isAnnual = mainView === 'historical_analysis';
+    const source = isAnnual ? yearlySummaries : trend12Months;
+    const labels = isAnnual
+      ? source.map(y => String(y.year))
+      : source.map(m => {
+          const [y, mm] = m.month.split('-');
+          return `${MONTH_NAMES[parseInt(mm, 10) - 1].substring(0, 3)} ${y.slice(2)}`;
+        });
 
-    return {
-      labels,
-      datasets: [
-        {
-          type: 'line',
-          label: 'Presupuesto',
-          data: trend12Months.map(() => monthlyBudget),
-          borderColor: isDark ? '#94a3b8' : '#64748b',
-          borderDash: [5, 5],
-          borderWidth: 2,
-          pointRadius: 0,
-          tension: 0
-        },
-        {
-          type: 'line',
-          label: 'Gastos',
-          data: trend12Months.map(m => viewMode === 'pools' ? (m.livingExpenses !== undefined ? m.livingExpenses : m.totalExpenses) : m.totalExpenses),
-          borderColor: '#ef4444',
-          backgroundColor: 'rgba(239, 68, 68, 0.1)',
-          borderWidth: 2.5,
-          pointRadius: 4,
-          pointHoverRadius: 6,
-          fill: true,
-          tension: 0.25
-        },
-        {
-          type: 'line',
-          label: 'Ingresos',
-          data: trend12Months.map(m => m.totalIncome),
-          borderColor: '#10b981',
-          backgroundColor: 'rgba(16, 185, 129, 0.08)',
-          borderWidth: 2.5,
-          pointRadius: 4,
-          pointHoverRadius: 6,
-          fill: true,
-          tension: 0.25
-        }
-      ]
-    };
-  }, [trend12Months, monthlyBudget, viewMode, isDark]);
+    const datasets = [];
+    if (!isAnnual) {
+      datasets.push({
+        type: 'line',
+        label: 'Presupuesto',
+        data: source.map(() => monthlyBudget),
+        borderColor: isDark ? '#94a3b8' : '#64748b',
+        borderDash: [5, 5],
+        borderWidth: 2,
+        pointRadius: 0,
+        tension: 0
+      });
+    }
+
+    datasets.push(
+      {
+        type: isAnnual ? 'bar' : 'line',
+        label: viewMode === 'pools' ? 'Gastos de Vida' : 'Gastos Totales',
+        data: source.map(m => viewMode === 'pools' ? (m.livingExpenses !== undefined ? m.livingExpenses : m.totalExpenses) : m.totalExpenses),
+        borderColor: '#ef4444',
+        backgroundColor: isAnnual ? 'rgba(239, 68, 68, 0.75)' : 'rgba(239, 68, 68, 0.1)',
+        borderWidth: isAnnual ? 0 : 2.5,
+        borderRadius: isAnnual ? 6 : 0,
+        pointRadius: 4,
+        pointHoverRadius: 6,
+        fill: !isAnnual,
+        tension: 0.25
+      },
+      {
+        type: isAnnual ? 'bar' : 'line',
+        label: 'Inversiones',
+        data: source.map(m => m.investmentSavings || 0),
+        borderColor: '#0d9488',
+        backgroundColor: isAnnual ? 'rgba(13, 148, 136, 0.8)' : 'rgba(13, 148, 136, 0.12)',
+        borderWidth: isAnnual ? 0 : 2,
+        borderRadius: isAnnual ? 6 : 0,
+        pointRadius: 3.5,
+        pointHoverRadius: 5,
+        fill: false,
+        tension: 0.25
+      },
+      {
+        type: isAnnual ? 'bar' : 'line',
+        label: 'Ingresos',
+        data: source.map(m => m.totalIncome),
+        borderColor: '#10b981',
+        backgroundColor: isAnnual ? 'rgba(16, 185, 129, 0.8)' : 'rgba(16, 185, 129, 0.08)',
+        borderWidth: isAnnual ? 0 : 2.5,
+        borderRadius: isAnnual ? 6 : 0,
+        pointRadius: 4,
+        pointHoverRadius: 6,
+        fill: !isAnnual,
+        tension: 0.25
+      }
+    );
+
+    return { labels, datasets };
+  }, [mainView, trend12Months, yearlySummaries, monthlyBudget, viewMode, isDark]);
 
   const trendChartOptions = useMemo(() => ({
     responsive: true,
@@ -191,20 +213,26 @@ export default function TendenciaFlujo() {
     let csvContent = 'data:text/csv;charset=utf-8,';
 
     if (mainView === 'trend') {
-      csvContent += 'Mes,Ingresos,Gastos,Saldo Neto,Tasa Ahorro %\n';
+      csvContent += 'Mes,Ingresos,Gastos Vida,Flujo Real (Excedente),Inversiones,Caja Libre,Tasa Ahorro Real %,Tasa Inversion %\n';
       trend12Months.forEach(m => {
-        const expenses = viewMode === 'pools' ? (m.livingExpenses || m.totalExpenses) : m.totalExpenses;
+        const expenses = viewMode === 'pools' ? (m.livingExpenses ?? m.totalExpenses) : m.totalExpenses;
+        const inv = m.investmentSavings || 0;
         const net = Math.round((m.totalIncome - expenses) * 100) / 100;
+        const free = Math.round((m.totalIncome - expenses - inv) * 100) / 100;
         const rate = m.totalIncome > 0 ? ((net / m.totalIncome) * 100).toFixed(1) : '0';
-        csvContent += `"${m.month}",${m.totalIncome},${expenses},${net},${rate}%\n`;
+        const invRate = m.totalIncome > 0 ? ((inv / m.totalIncome) * 100).toFixed(1) : '0';
+        csvContent += `"${m.month}",${m.totalIncome},${expenses},${net},${inv},${free},${rate}%,${invRate}%\n`;
       });
     } else {
-      csvContent += 'Año,Ingresos,Gastos,Saldo Neto,Tasa Ahorro %\n';
+      csvContent += 'Año,Ingresos,Gastos Vida,Flujo Real (Excedente),Inversiones,Caja Libre,Tasa Ahorro Real %,Tasa Inversion %\n';
       yearlySummaries.forEach(y => {
-        const expenses = viewMode === 'pools' ? (y.livingExpenses || y.totalExpenses) : y.totalExpenses;
+        const expenses = viewMode === 'pools' ? (y.livingExpenses ?? y.totalExpenses) : y.totalExpenses;
+        const inv = y.investmentSavings || 0;
         const net = Math.round((y.totalIncome - expenses) * 100) / 100;
+        const free = Math.round((y.totalIncome - expenses - inv) * 100) / 100;
         const rate = y.totalIncome > 0 ? ((net / y.totalIncome) * 100).toFixed(1) : '0';
-        csvContent += `"${y.year}",${y.totalIncome},${expenses},${net},${rate}%\n`;
+        const invRate = y.totalIncome > 0 ? ((inv / y.totalIncome) * 100).toFixed(1) : '0';
+        csvContent += `"${y.year}",${y.totalIncome},${expenses},${net},${inv},${free},${rate}%,${invRate}%\n`;
       });
     }
 
@@ -355,7 +383,12 @@ export default function TendenciaFlujo() {
           </div>
 
           <div className="h-[340px] sm:h-[380px] w-full pt-2">
-            <ChartCanvas type="line" data={trendChartData} options={trendChartOptions} height={350} />
+            <ChartCanvas
+              type={mainView === 'historical_analysis' ? 'bar' : 'line'}
+              data={trendChartData}
+              options={trendChartOptions}
+              height={350}
+            />
           </div>
         </div>
       ) : (
@@ -364,10 +397,10 @@ export default function TendenciaFlujo() {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-zinc-100">
-                Tendencia Ingreso & Gastos
+                Flujo de Caja Real: Ingresos, Gastos de Vida e Inversiones
               </h3>
               <p className="text-xs text-slate-500 dark:text-zinc-400">
-                Matriz de datos cronológica continua
+                Excedente Real = Ingresos − Gastos de Vida • Caja Libre = Excedente Real − Inversiones
               </p>
             </div>
           </div>
@@ -376,10 +409,12 @@ export default function TendenciaFlujo() {
             <table className="w-full text-left text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-zinc-800 text-slate-400 uppercase text-[11px] font-semibold">
-                  <th className="py-3 px-3">Mes</th>
-                  <th className="py-3 px-3 text-right">Ingreso</th>
-                  <th className="py-3 px-3 text-right">Gastos</th>
-                  <th className="py-3 px-3 text-right">Saldo</th>
+                  <th className="py-3 px-3">{mainView === 'trend' ? 'Mes' : 'Año'}</th>
+                  <th className="py-3 px-3 text-right">Ingresos</th>
+                  <th className="py-3 px-3 text-right">Gastos Vida</th>
+                  <th className="py-3 px-3 text-right">Flujo Real</th>
+                  <th className="py-3 px-3 text-right">Inversiones</th>
+                  <th className="py-3 px-3 text-right">Caja Libre</th>
                   <th className="py-3 px-3 text-right">% Ahorro</th>
                 </tr>
               </thead>
@@ -390,9 +425,11 @@ export default function TendenciaFlujo() {
                   const expense = viewMode === 'pools'
                     ? (row.livingExpenses !== undefined ? row.livingExpenses : row.totalExpenses)
                     : row.totalExpenses;
+                  const inv = row.investmentSavings || 0;
                   const saldo = Math.round((income - expense) * 100) / 100;
+                  const freeCash = Math.round((saldo - inv) * 100) / 100;
                   const isNegative = saldo < 0;
-                  const rate = income > 0 ? ((saldo / income) * 100).toFixed(1) : 0;
+                  const rate = income > 0 ? ((saldo / income) * 100).toFixed(1) : '0.0';
 
                   return (
                     <tr
@@ -412,6 +449,14 @@ export default function TendenciaFlujo() {
                         isNegative ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
                       }`}>
                         {isNegative ? formatCurrency(saldo) : `+${formatCurrency(saldo)}`}
+                      </td>
+                      <td className="py-3 px-3 text-right text-teal-600 dark:text-teal-400 font-bold">
+                        {formatCurrency(inv)}
+                      </td>
+                      <td className={`py-3 px-3 text-right font-bold ${
+                        freeCash < 0 ? 'text-rose-500' : 'text-sky-600 dark:text-sky-400'
+                      }`}>
+                        {freeCash >= 0 ? `+${formatCurrency(freeCash)}` : formatCurrency(freeCash)}
                       </td>
                       <td className="py-3 px-3 text-right font-semibold">
                         <span className={`inline-block px-1.5 py-0.5 rounded text-[11px] ${
