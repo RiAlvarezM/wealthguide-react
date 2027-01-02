@@ -39,6 +39,7 @@ export function AccountFormModal({
   const [currency, setCurrency] = useState(defaultCurrency);
   const [asOfDate, setAsOfDate] = useState(new Date().toISOString().slice(0, 10));
   const [pool, setPool] = useState('liquidez');
+  const [includeInTotals, setIncludeInTotals] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -50,6 +51,7 @@ export function AccountFormModal({
       setCurrency(editingAccount.currency || defaultCurrency);
       setAsOfDate(editingAccount.asOfDate || new Date().toISOString().slice(0, 10));
       setPool(editingAccount.pool || 'liquidez');
+      setIncludeInTotals(editingAccount.includeInTotals !== false);
     } else {
       setName('');
       setAccountType('Checking');
@@ -57,6 +59,7 @@ export function AccountFormModal({
       setCurrency(defaultCurrency);
       setAsOfDate(new Date().toISOString().slice(0, 10));
       setPool('liquidez');
+      setIncludeInTotals(true);
     }
   }, [isOpen, editingAccount, defaultCurrency]);
 
@@ -74,7 +77,8 @@ export function AccountFormModal({
         initialBalance: parseFloat(initialBalance) || 0,
         currency,
         asOfDate,
-        pool
+        pool,
+        includeInTotals
       });
       onClose();
     } catch (err) {
@@ -206,6 +210,16 @@ export function AccountFormModal({
               </select>
             </div>
           </div>
+
+          <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700 dark:text-zinc-200 font-semibold">
+            <input
+              type="checkbox"
+              checked={includeInTotals}
+              onChange={(e) => setIncludeInTotals(e.target.checked)}
+              className="w-4 h-4 accent-teal-600"
+            />
+            <span>Incluir en la suma de Liquidez / Balance Neto</span>
+          </label>
 
           <div className="p-3 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/70 dark:border-teal-800/60 text-[11px] text-teal-800 dark:text-teal-300">
             <strong>Cálculo dinámico:</strong> El saldo actual se calcula automáticamente sumando ingresos/transferencias entrantes y restando gastos/transferencias salientes registrados desde <strong>{asOfDate}</strong> hasta hoy.

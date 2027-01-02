@@ -104,12 +104,13 @@ export default function CuentasDiaADia() {
     [accountCards, selectedAccountId]
   );
 
-  // Resumen global de cuentas
+  // Resumen global de cuentas (excluye cuentas con includeInTotals === false, ej. Cash)
   const totals = useMemo(() => {
     let liquid = 0;
     let credit = 0;
     let investment = 0;
     for (const a of accountCards) {
+      if (a.includeInTotals === false) continue;
       if (a.pool === 'inversion' || a.accountType === 'Inversión') {
         investment += a.currentBalance;
       } else if ((a.accountType || '').toLowerCase() === 'credit') {
@@ -261,11 +262,11 @@ export default function CuentasDiaADia() {
               <div className="text-[10px] text-slate-400">Calculado desde fecha corte</div>
             </div>
             <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl p-4">
-              <div className="text-[10px] font-bold uppercase text-sky-600">Bancos / Ahorro / Cash</div>
+              <div className="text-[10px] font-bold uppercase text-sky-600">Bancos / Ahorro (Liquidez)</div>
               <div className="text-lg sm:text-xl font-black font-mono text-sky-600 dark:text-sky-400 mt-1">
                 {formatMoney(totals.liquid)}
               </div>
-              <div className="text-[10px] text-slate-400">Checking, Savings, Debit, Cash</div>
+              <div className="text-[10px] text-slate-400">Excluye Cash (no validado)</div>
             </div>
             <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl p-4">
               <div className="text-[10px] font-bold uppercase text-rose-600">Tarjetas de Crédito</div>
@@ -352,9 +353,14 @@ export default function CuentasDiaADia() {
                         className="hover:bg-slate-50 dark:hover:bg-zinc-800/40 cursor-pointer transition-colors"
                       >
                         <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-2">
+                          <div className="font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-2 flex-wrap">
                             <span>{acc.name}</span>
                             <span className="text-[10px] font-mono text-slate-400">{acc.currency}</span>
+                            {acc.includeInTotals === false && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/60">
+                                No suma a liquidez
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10px] text-slate-400">
                             {acc.entriesSinceAsOf.length} mov. desde corte • {acc.reconciledCount} ✓

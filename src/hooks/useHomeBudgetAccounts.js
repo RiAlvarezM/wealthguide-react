@@ -103,6 +103,7 @@ export function useHomeBudgetAccounts() {
         asOfDate: acc.asOfDate || '2018-07-01',
         accountType: acc.accountType || inferAccountType(acc.name),
         pool: acc.pool || (isInvestmentAccount(acc.name) ? 'inversion' : 'liquidez'),
+        includeInTotals: acc.includeInTotals !== undefined ? Boolean(acc.includeInTotals) : (acc.name || '').trim().toLowerCase() !== 'cash',
         isPersisted: true
       });
     }
@@ -122,7 +123,7 @@ export function useHomeBudgetAccounts() {
         initialBalance: 0,
         asOfDate: summaryData?.stats?.minDate || '2018-07-21',
         pool: isInvestmentAccount(name) ? 'inversion' : 'liquidez',
-        includeInTotals: true,
+        includeInTotals: norm !== 'cash',
         isPersisted: false
       });
     }
@@ -149,10 +150,11 @@ export function useHomeBudgetAccounts() {
   }, [settings]);
 
   // Crear nueva cuenta
-  const createAccount = useCallback(async ({ name, accountType, initialBalance, currency, asOfDate, pool }) => {
+  const createAccount = useCallback(async ({ name, accountType, initialBalance, currency, asOfDate, pool, includeInTotals }) => {
     const cleanName = (name || '').trim();
     if (!cleanName) throw new Error('Nombre de cuenta requerido');
     const id = slugifyAccountId(cleanName);
+    const defaultInclude = cleanName.toLowerCase() !== 'cash';
     await setDoc(
       doc(db, ACCOUNTS_COL, id),
       {
@@ -162,7 +164,7 @@ export function useHomeBudgetAccounts() {
         initialBalance: Math.round((Number(initialBalance) || 0) * 100) / 100,
         asOfDate: asOfDate || new Date().toISOString().slice(0, 10),
         pool: pool || (isInvestmentAccount(cleanName) ? 'inversion' : 'liquidez'),
-        includeInTotals: true,
+        includeInTotals: includeInTotals !== undefined ? Boolean(includeInTotals) : defaultInclude,
         deleted: false,
         createdBy: user?.email || '',
         createdAt: serverTimestamp(),
