@@ -5,7 +5,6 @@ import ChartCanvas from '../components/ChartCanvas';
 import SemicircleGauge from '../components/homebudget/SemicircleGauge';
 import BeneficiariosModal from '../components/homebudget/BeneficiariosModal';
 import CuentasModal from '../components/homebudget/CuentasModal';
-import ConciliacionFinDeMesModal from '../components/homebudget/ConciliacionFinDeMesModal';
 import ImportCsvModal from '../components/homebudget/ImportCsvModal';
 import QuickExpenseModal from '../components/gastos/QuickExpenseModal';
 import { useHomeBudget } from '../context/HomeBudgetContext';
@@ -79,17 +78,7 @@ export default function HomeBudgetDashboard() {
     firestoreSynced
   } = useHomeBudget();
 
-  const [isConciliacionOpen, setIsConciliacionOpen] = useState(false);
   const [isImportCsvOpen, setIsImportCsvOpen] = useState(false);
-
-  const isReconciled = useMemo(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('wealthguide_reconciled_months') || '{}');
-      return Boolean(saved[selectedMonth]);
-    } catch {
-      return false;
-    }
-  }, [selectedMonth, isConciliacionOpen]);
 
   // Presupuesto mensual de gastos de vida (excluye Inversion y SIACAP)
   const monthlyBudget = useMemo(() => {
@@ -612,7 +601,7 @@ export default function HomeBudgetDashboard() {
 
       </div>
 
-      {/* 5. BARRA DE ESTADO / SINCRONIZACIÓN INFERIOR & CONCILIACIÓN */}
+      {/* 5. BARRA DE ESTADO / SINCRONIZACIÓN INFERIOR */}
       <div className="bg-slate-50 dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800 rounded-xl p-3 sm:px-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 text-xs text-slate-500 dark:text-zinc-400">
         <div className="flex flex-wrap items-center gap-2">
           <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-xs" />
@@ -629,38 +618,16 @@ export default function HomeBudgetDashboard() {
               <span className="hidden sm:inline text-emerald-600 dark:text-emerald-400 font-semibold">Firestore en vivo</span>
             </>
           )}
-          <span className="hidden sm:inline">•</span>
-          {isReconciled ? (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-200/50 text-[11px]">
-              <span className="material-symbols-outlined text-xs">verified</span>
-              <span>Cierre {selectedMonth} Conciliado</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-bold border border-amber-200/50 text-[11px]">
-              <span className="material-symbols-outlined text-xs">pending_actions</span>
-              <span>Cierre {selectedMonth} Pendiente</span>
-            </span>
-          )}
         </div>
 
         <div className="flex items-center justify-between md:justify-end gap-2 text-[11px]">
           <button
             type="button"
-            onClick={() => setIsConciliacionOpen(true)}
+            onClick={() => navigate('/cuentas')}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-xs transition-colors"
           >
-            <span className="material-symbols-outlined text-sm">sync_alt</span>
-            <span>Conciliar Cierre de Mes</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate('/conciliacion')}
-            className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 font-semibold text-slate-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-800"
-            title="Abrir vista completa de conciliación"
-          >
-            <span className="material-symbols-outlined text-sm">open_in_new</span>
-            <span>Ver Detalle</span>
+            <span className="material-symbols-outlined text-sm">account_balance</span>
+            <span>Ir a Cuentas</span>
           </button>
 
           <button
@@ -721,11 +688,6 @@ export default function HomeBudgetDashboard() {
       <CuentasModal
         isOpen={isCuentasOpen}
         onClose={() => setIsCuentasOpen(false)}
-      />
-
-      <ConciliacionFinDeMesModal
-        isOpen={isConciliacionOpen}
-        onClose={() => setIsConciliacionOpen(false)}
       />
 
       <ImportCsvModal

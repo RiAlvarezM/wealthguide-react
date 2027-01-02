@@ -10,7 +10,7 @@ const MODULE_LIST = [
   { key: 'gastos', label: 'Gastos & Inversiones' },
   { key: 'ingresos', label: 'Ingresos' },
   { key: 'tendencia', label: 'Tendencia & Flujo Real' },
-  { key: 'conciliacion', label: 'Conciliación Cierre' },
+  { key: 'cuentas', label: 'Cuentas & Conciliación' },
   { key: 'compromisos', label: 'Compromisos & Radar' },
   { key: 'resumen', label: 'Resumen Patrimonial' },
   { key: 'patrimonio', label: 'Patrimonio Neto' },
@@ -26,7 +26,7 @@ function roleDefaults(role) {
   for (const m of MODULE_LIST) {
     if (role === 'admin') perms[m.key] = true;
     else if (role === 'miembro') perms[m.key] = m.key !== 'configuracion';
-    else perms[m.key] = m.key !== 'configuracion' && m.key !== 'conciliacion';
+    else perms[m.key] = m.key !== 'configuracion';
   }
   return perms;
 }

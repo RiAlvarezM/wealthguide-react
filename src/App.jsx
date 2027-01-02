@@ -17,7 +17,6 @@ import GastosList from './pages/GastosList';
 import IngresosList from './pages/IngresosList';
 import PresupuestoVsReal from './pages/PresupuestoVsReal';
 import TendenciaFlujo from './pages/TendenciaFlujo';
-import ConciliacionFinDeMes from './pages/ConciliacionFinDeMes';
 import CalendarioCompromisos from './pages/CalendarioCompromisos';
 import CuentasDiaADia from './pages/CuentasDiaADia';
 import Simuladores from './pages/Simuladores';
@@ -120,11 +119,7 @@ export default function App() {
                     />
                     <Route
                       path="/conciliacion"
-                      element={
-                        <ProtectedRoute>
-                          <ConciliacionFinDeMes />
-                        </ProtectedRoute>
-                      }
+                      element={<Navigate to="/cuentas" replace />}
                     />
                     <Route
                       path="/cuentas"
