@@ -154,12 +154,15 @@ export function HomeBudgetProvider({ children }) {
   const [customTransactions, setCustomTransactions] = useState([]);
   // Ediciones y borrados sobre registros históricos (`homebudgetOverrides`)
   const [historicalOverrides, setHistoricalOverrides] = useState({});
+  // Configuración de cuentas del Día a Día (`homebudgetAccounts`, para ocultar cerradas en modales)
+  const [hbAccountDocs, setHbAccountDocs] = useState([]);
   const [firestoreSynced, setFirestoreSynced] = useState(false);
 
   useEffect(() => {
     if (!user || approved !== true) {
       setCustomTransactions([]);
       setHistoricalOverrides({});
+      setHbAccountDocs([]);
       setFirestoreSynced(false);
       return;
     }
@@ -227,9 +230,19 @@ export function HomeBudgetProvider({ children }) {
       }
     );
 
+    const accountsRef = collection(db, 'homebudgetAccounts');
+    const unsubAccounts = onSnapshot(
+      accountsRef,
+      (snap) => {
+        setHbAccountDocs(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
+      },
+      () => {}
+    );
+
     return () => {
       unsubCustom();
       unsubOverrides();
+      unsubAccounts();
     };
   }, [user, approved]);
 
@@ -674,7 +687,36 @@ export function HomeBudgetProvider({ children }) {
 
   const closeQuickAdd = () => setIsQuickAddOpen(false);
 
-  const groupedAccounts = useMemo(() => groupAccountsByPool(summaryData.accounts || []), []);
+  // Cuentas visibles/activas (excluye cuentas ocultas o eliminadas en /cuentas) para modales de Gasto/Ingreso
+  const activeAccountNames = useMemo(() => {
+    const hiddenOrDeleted = new Set();
+    const addedVisible = new Set();
+
+    for (const acc of hbAccountDocs) {
+      const name = (acc.name || '').trim();
+      if (!name) continue;
+      if (acc.deleted || acc.hidden) {
+        hiddenOrDeleted.add(name.toLowerCase());
+      } else {
+        addedVisible.add(name);
+      }
+    }
+
+    const result = new Set();
+    for (const name of summaryData.accounts || []) {
+      if (!hiddenOrDeleted.has(name.trim().toLowerCase())) {
+        result.add(name);
+      }
+    }
+    for (const name of addedVisible) {
+      if (!hiddenOrDeleted.has(name.trim().toLowerCase())) {
+        result.add(name);
+      }
+    }
+    return Array.from(result).sort();
+  }, [hbAccountDocs]);
+
+  const groupedAccounts = useMemo(() => groupAccountsByPool(activeAccountNames), [activeAccountNames]);
 
   return (
     <HomeBudgetContext.Provider
@@ -696,6 +738,7 @@ export function HomeBudgetProvider({ children }) {
         historicalOverrides,
         firestoreSynced,
         existingFingerprints,
+        activeAccountNames,
         handleSaveTransaction,
         handleDeleteCustomTransaction: handleDeleteTransaction,
         handleDeleteTransaction,

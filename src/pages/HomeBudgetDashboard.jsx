@@ -75,7 +75,8 @@ export default function HomeBudgetDashboard() {
     setIsCuentasOpen,
     existingFingerprints,
     importCsvTransactions,
-    firestoreSynced
+    firestoreSynced,
+    activeAccountNames
   } = useHomeBudget();
 
   const [isImportCsvOpen, setIsImportCsvOpen] = useState(false);
@@ -676,7 +677,7 @@ export default function HomeBudgetDashboard() {
         onClose={closeQuickAdd}
         onSave={handleSaveTransaction}
         categories={summaryData.categories || []}
-        accounts={summaryData.accounts || []}
+        accounts={activeAccountNames}
         incomeSources={summaryData.incomeSources || []}
       />
 

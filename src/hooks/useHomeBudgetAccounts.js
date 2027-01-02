@@ -102,8 +102,9 @@ export function useHomeBudgetAccounts() {
         initialBalance: Number(acc.initialBalance) || 0,
         asOfDate: acc.asOfDate || '2018-07-01',
         accountType: acc.accountType || inferAccountType(acc.name),
-        pool: acc.pool || (isInvestmentAccount(acc.name) ? 'inversion' : 'liquidez'),
+        pool: acc.pool || (isInvestmentAccount(acc.name) && (acc.name || '').trim().toLowerCase() !== 'mmg' ? 'inversion' : 'liquidez'),
         includeInTotals: acc.includeInTotals !== undefined ? Boolean(acc.includeInTotals) : (acc.name || '').trim().toLowerCase() !== 'cash',
+        hidden: Boolean(acc.hidden),
         isPersisted: true
       });
     }
@@ -115,15 +116,17 @@ export function useHomeBudgetAccounts() {
       const norm = name.trim().toLowerCase();
       if (existingNames.has(norm) || deletedNames.has(norm)) continue;
       const id = slugifyAccountId(name);
+      const isMmg = norm === 'mmg';
       byId.set(id, {
         id,
         name,
-        accountType: inferAccountType(name),
+        accountType: isMmg ? 'Savings' : inferAccountType(name),
         currency: 'USD',
         initialBalance: 0,
         asOfDate: summaryData?.stats?.minDate || '2018-07-21',
-        pool: isInvestmentAccount(name) ? 'inversion' : 'liquidez',
+        pool: isMmg ? 'liquidez' : (isInvestmentAccount(name) ? 'inversion' : 'liquidez'),
         includeInTotals: norm !== 'cash',
+        hidden: false,
         isPersisted: false
       });
     }
@@ -188,7 +191,8 @@ export function useHomeBudgetAccounts() {
         initialBalance: Math.round((Number(updates.initialBalance) || 0) * 100) / 100,
         asOfDate: updates.asOfDate || existing?.asOfDate || new Date().toISOString().slice(0, 10),
         pool: updates.pool || existing?.pool || 'liquidez',
-        includeInTotals: updates.includeInTotals !== false,
+        includeInTotals: updates.includeInTotals !== undefined ? Boolean(updates.includeInTotals) : existing?.includeInTotals !== false,
+        hidden: updates.hidden !== undefined ? Boolean(updates.hidden) : Boolean(existing?.hidden),
         deleted: false,
         updatedBy: user?.email || '',
         updatedAt: serverTimestamp()
@@ -196,6 +200,28 @@ export function useHomeBudgetAccounts() {
       { merge: true }
     );
   }, [accounts, user]);
+
+  // Ocultar / volver a mostrar una cuenta cerrada sin borrar su historial
+  const toggleAccountHidden = useCallback(async (account) => {
+    if (!account) return;
+    await setDoc(
+      doc(db, ACCOUNTS_COL, account.id),
+      {
+        name: account.name,
+        accountType: account.accountType || inferAccountType(account.name),
+        currency: account.currency || 'USD',
+        initialBalance: Math.round((Number(account.initialBalance) || 0) * 100) / 100,
+        asOfDate: account.asOfDate || '2018-07-21',
+        pool: account.pool || 'liquidez',
+        includeInTotals: account.includeInTotals !== false,
+        hidden: !account.hidden,
+        deleted: false,
+        updatedBy: user?.email || '',
+        updatedAt: serverTimestamp()
+      },
+      { merge: true }
+    );
+  }, [user]);
 
   // Eliminar cuenta (desasocia gastos/ingresos y elimina transferencias desde/hacia esa cuenta)
   const deleteAccount = useCallback(async (account) => {
@@ -375,6 +401,7 @@ export function useHomeBudgetAccounts() {
     loading,
     createAccount,
     updateAccountConfig,
+    toggleAccountHidden,
     deleteAccount,
     toggleReconciled,
     setBulkReconciled,

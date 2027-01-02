@@ -55,6 +55,7 @@ export default function CuentasDiaADia() {
     settings,
     createAccount,
     updateAccountConfig,
+    toggleAccountHidden,
     deleteAccount,
     toggleReconciled,
     setBulkReconciled,
@@ -67,7 +68,8 @@ export default function CuentasDiaADia() {
   // Cuenta seleccionada (null = vista lista general; id = vista detalle/conciliación de esa cuenta)
   const [selectedAccountId, setSelectedAccountId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'bank' | 'credit' | 'investment'
+  const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'bank' | 'credit'
+  const [showHidden, setShowHidden] = useState(false);
 
   // Filtros en vista detalle de cuenta
   const [ledgerFilter, setLedgerFilter] = useState('since_asof'); // 'since_asof' | 'unreconciled' | 'reconciled' | 'all'
@@ -87,66 +89,69 @@ export default function CuentasDiaADia() {
   const [txModalType, setTxModalType] = useState('transfer');
   const [editingTx, setEditingTx] = useState(null);
 
-  // Precalcular saldos dinámicos y conciliados para cada cuenta
+  // Precalcular saldos dinámicos y conciliados (excluye cuentas de inversión de esta vista)
   const accountCards = useMemo(() => {
-    return accounts.map((acc) => {
-      const reconciledIds = accountMeta[acc.id]?.reconciledIds || {};
-      const ledger = computeAccountLedger(acc, fullTransactions, reconciledIds);
-      return {
-        ...acc,
-        ...ledger
-      };
-    });
+    return accounts
+      .filter((acc) => acc.pool !== 'inversion' && (acc.accountType || '').toLowerCase() !== 'inversión')
+      .map((acc) => {
+        const reconciledIds = accountMeta[acc.id]?.reconciledIds || {};
+        const ledger = computeAccountLedger(acc, fullTransactions, reconciledIds);
+        return {
+          ...acc,
+          ...ledger
+        };
+      });
   }, [accounts, fullTransactions, accountMeta]);
+
+  const hiddenAccountsCount = useMemo(
+    () => accountCards.filter((a) => a.hidden).length,
+    [accountCards]
+  );
 
   const selectedAccount = useMemo(
     () => accountCards.find((a) => a.id === selectedAccountId) || null,
     [accountCards, selectedAccountId]
   );
 
-  // Resumen global de cuentas (excluye cuentas con includeInTotals === false, ej. Cash)
+  // Resumen global de cuentas visibles (excluye ocultas y cuentas con includeInTotals === false, ej. Cash)
   const totals = useMemo(() => {
     let liquid = 0;
     let credit = 0;
-    let investment = 0;
+    let reconciledTotal = 0;
     for (const a of accountCards) {
-      if (a.includeInTotals === false) continue;
-      if (a.pool === 'inversion' || a.accountType === 'Inversión') {
-        investment += a.currentBalance;
-      } else if ((a.accountType || '').toLowerCase() === 'credit') {
+      if (a.hidden || a.includeInTotals === false) continue;
+      reconciledTotal += a.reconciledBalance;
+      if ((a.accountType || '').toLowerCase() === 'credit') {
         credit += a.currentBalance;
       } else {
         liquid += a.currentBalance;
       }
     }
     return {
-      net: Math.round((liquid + credit + investment) * 100) / 100,
+      net: Math.round((liquid + credit) * 100) / 100,
       liquid: Math.round(liquid * 100) / 100,
       credit: Math.round(credit * 100) / 100,
-      investment: Math.round(investment * 100) / 100
+      reconciled: Math.round(reconciledTotal * 100) / 100
     };
   }, [accountCards]);
 
   // Cuentas filtradas para la lista principal
   const visibleAccounts = useMemo(() => {
     return accountCards.filter((acc) => {
-      if (!settings.showInvestmentAccounts && (acc.pool === 'inversion' || acc.accountType === 'Inversión')) {
-        return false;
-      }
-      if (settings.hideZeroBalance && Math.abs(acc.currentBalance) < 0.01 && acc.entriesSinceAsOf.length === 0) {
+      if (!showHidden && acc.hidden) return false;
+      if (settings.hideZeroBalance && !acc.hidden && Math.abs(acc.currentBalance) < 0.01 && acc.entriesSinceAsOf.length === 0) {
         return false;
       }
       if (searchTerm && !acc.name.toLowerCase().includes(searchTerm.toLowerCase()) && !(acc.accountType || '').toLowerCase().includes(searchTerm.toLowerCase())) {
         return false;
       }
       if (typeFilter === 'credit') return (acc.accountType || '').toLowerCase() === 'credit';
-      if (typeFilter === 'investment') return acc.pool === 'inversion' || acc.accountType === 'Inversión';
       if (typeFilter === 'bank') {
-        return (acc.accountType || '').toLowerCase() !== 'credit' && acc.pool !== 'inversion' && acc.accountType !== 'Inversión';
+        return (acc.accountType || '').toLowerCase() !== 'credit';
       }
       return true;
     });
-  }, [accountCards, settings, searchTerm, typeFilter]);
+  }, [accountCards, showHidden, settings, searchTerm, typeFilter]);
 
   // Transacciones filtradas dentro de la vista detalle de cuenta
   const visibleLedgerEntries = useMemo(() => {
@@ -167,7 +172,15 @@ export default function CuentasDiaADia() {
     return list;
   }, [selectedAccount, ledgerFilter, txSearch]);
 
-  const accountNamesList = useMemo(() => accounts.map((a) => a.name), [accounts]);
+  // Solo cuentas visibles (no ocultas y no de inversión) para selectores de registro/transferencia
+  const activeDayToDayAccounts = useMemo(
+    () => accountCards.filter((a) => !a.hidden),
+    [accountCards]
+  );
+  const accountNamesList = useMemo(
+    () => activeDayToDayAccounts.map((a) => a.name),
+    [activeDayToDayAccounts]
+  );
 
   const handleSaveAccountForm = async (payload) => {
     if (payload.id) {
@@ -230,7 +243,7 @@ export default function CuentasDiaADia() {
                 <h1 className="font-bold text-lg sm:text-xl text-slate-900 dark:text-zinc-100 flex items-center gap-2">
                   <span>Cuentas (Accounts)</span>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 border border-teal-200/50">
-                    {accounts.length} cuentas
+                    {activeDayToDayAccounts.length} activas
                   </span>
                 </h1>
                 <p className="text-xs text-slate-500 dark:text-zinc-400">
@@ -276,11 +289,11 @@ export default function CuentasDiaADia() {
               <div className="text-[10px] text-slate-400">Saldos negativos = deuda</div>
             </div>
             <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl p-4">
-              <div className="text-[10px] font-bold uppercase text-teal-600">Cuentas de Inversión</div>
-              <div className="text-lg sm:text-xl font-black font-mono text-teal-600 dark:text-teal-400 mt-1">
-                {formatMoney(totals.investment)}
+              <div className="text-[10px] font-bold uppercase text-emerald-600">Conciliado Total (✓)</div>
+              <div className="text-lg sm:text-xl font-black font-mono text-emerald-600 dark:text-emerald-400 mt-1">
+                {formatMoney(totals.reconciled)}
               </div>
-              <div className="text-[10px] text-slate-400">Schwab, MMG, MiAngel, etc.</div>
+              <div className="text-[10px] text-slate-400">Solo movimientos marcados ✓</div>
             </div>
           </div>
 
@@ -289,9 +302,8 @@ export default function CuentasDiaADia() {
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
               {[
                 { key: 'all', label: 'Todas' },
-                { key: 'bank', label: 'Bancos & Cash' },
-                { key: 'credit', label: 'Tarjetas (Credit)' },
-                { key: 'investment', label: 'Inversión' }
+                { key: 'bank', label: 'Bancos & Ahorro' },
+                { key: 'credit', label: 'Tarjetas (Credit)' }
               ].map((tab) => (
                 <button
                   key={tab.key}
@@ -306,6 +318,21 @@ export default function CuentasDiaADia() {
                   {tab.label}
                 </button>
               ))}
+
+              <button
+                type="button"
+                onClick={() => setShowHidden((v) => !v)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 flex items-center gap-1 transition-colors ${
+                  showHidden
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-500 dark:text-zinc-400 hover:text-slate-800'
+                }`}
+              >
+                <span className="material-symbols-outlined text-sm">
+                  {showHidden ? 'visibility' : 'visibility_off'}
+                </span>
+                <span>Ocultas ({hiddenAccountsCount})</span>
+              </button>
             </div>
 
             <div className="relative sm:w-64">
@@ -350,12 +377,19 @@ export default function CuentasDiaADia() {
                       <tr
                         key={acc.id}
                         onClick={() => setSelectedAccountId(acc.id)}
-                        className="hover:bg-slate-50 dark:hover:bg-zinc-800/40 cursor-pointer transition-colors"
+                        className={`hover:bg-slate-50 dark:hover:bg-zinc-800/40 cursor-pointer transition-colors ${
+                          acc.hidden ? 'opacity-55 bg-slate-50/40 dark:bg-zinc-950/30' : ''
+                        }`}
                       >
                         <td className="py-3 px-4">
                           <div className="font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-2 flex-wrap">
                             <span>{acc.name}</span>
                             <span className="text-[10px] font-mono text-slate-400">{acc.currency}</span>
+                            {acc.hidden && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
+                                Oculta / Cerrada
+                              </span>
+                            )}
                             {acc.includeInTotals === false && (
                               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/60">
                                 No suma a liquidez
@@ -397,6 +431,20 @@ export default function CuentasDiaADia() {
                               className="px-2 py-1 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 font-bold text-[11px] hover:bg-teal-100"
                             >
                               Ver
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleAccountHidden(acc)}
+                              title={acc.hidden ? 'Volver a mostrar cuenta (reactivar)' : 'Ocultar cuenta cerrada (mantiene historial)'}
+                              className={`p-1.5 rounded-lg transition-colors ${
+                                acc.hidden
+                                  ? 'text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
+                                  : 'text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/50'
+                              }`}
+                            >
+                              <span className="material-symbols-outlined text-base">
+                                {acc.hidden ? 'visibility' : 'visibility_off'}
+                              </span>
                             </button>
                             <button
                               type="button"
@@ -774,7 +822,7 @@ export default function CuentasDiaADia() {
 
       <RecurringTransfersModal
         isOpen={recurringModalOpen}
-        accounts={accounts}
+        accounts={activeDayToDayAccounts}
         recurringTransfers={recurringTransfers}
         onClose={() => setRecurringModalOpen(false)}
         onSaveRule={saveRecurringTransfer}
@@ -784,7 +832,7 @@ export default function CuentasDiaADia() {
 
       <ImportOfxModal
         isOpen={ofxModalOpen}
-        accounts={accounts}
+        accounts={activeDayToDayAccounts}
         defaultAccountName={selectedAccount?.name || ''}
         existingFingerprints={existingFingerprints}
         onClose={() => setOfxModalOpen(false)}

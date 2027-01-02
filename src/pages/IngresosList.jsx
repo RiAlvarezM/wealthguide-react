@@ -72,7 +72,8 @@ export default function IngresosList() {
     closeQuickAdd,
     handleSaveTransaction,
     handleDeleteCustomTransaction,
-    summaryData
+    summaryData,
+    activeAccountNames
   } = useHomeBudget();
 
   // Modo de visualización: 'source' (Por Fuente) | 'date' (Por Fecha)
@@ -486,7 +487,7 @@ export default function IngresosList() {
         onClose={handleCloseModal}
         onSave={handleSaveTransaction}
         categories={summaryData.categories || []}
-        accounts={summaryData.accounts || []}
+        accounts={activeAccountNames}
         incomeSources={summaryData.incomeSources || []}
       />
     </AppLayout>

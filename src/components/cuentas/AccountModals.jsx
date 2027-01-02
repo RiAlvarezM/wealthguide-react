@@ -40,6 +40,7 @@ export function AccountFormModal({
   const [asOfDate, setAsOfDate] = useState(new Date().toISOString().slice(0, 10));
   const [pool, setPool] = useState('liquidez');
   const [includeInTotals, setIncludeInTotals] = useState(true);
+  const [hidden, setHidden] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -52,6 +53,7 @@ export function AccountFormModal({
       setAsOfDate(editingAccount.asOfDate || new Date().toISOString().slice(0, 10));
       setPool(editingAccount.pool || 'liquidez');
       setIncludeInTotals(editingAccount.includeInTotals !== false);
+      setHidden(Boolean(editingAccount.hidden));
     } else {
       setName('');
       setAccountType('Checking');
@@ -60,6 +62,7 @@ export function AccountFormModal({
       setAsOfDate(new Date().toISOString().slice(0, 10));
       setPool('liquidez');
       setIncludeInTotals(true);
+      setHidden(false);
     }
   }, [isOpen, editingAccount, defaultCurrency]);
 
@@ -78,7 +81,8 @@ export function AccountFormModal({
         currency,
         asOfDate,
         pool,
-        includeInTotals
+        includeInTotals,
+        hidden
       });
       onClose();
     } catch (err) {
@@ -131,14 +135,13 @@ export function AccountFormModal({
               className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 outline-none focus:border-teal-500 mb-2"
             />
             <div className="flex flex-wrap gap-1.5">
-              {ACCOUNT_TYPE_SUGGESTIONS.map((t) => (
+              {ACCOUNT_TYPE_SUGGESTIONS.filter((t) => t !== 'Inversión').map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => {
                     setAccountType(t);
-                    if (t === 'Inversión') setPool('inversion');
-                    else setPool('liquidez');
+                    setPool('liquidez');
                   }}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                     accountType.toLowerCase() === t.toLowerCase()
@@ -211,15 +214,27 @@ export function AccountFormModal({
             </div>
           </div>
 
-          <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700 dark:text-zinc-200 font-semibold">
-            <input
-              type="checkbox"
-              checked={includeInTotals}
-              onChange={(e) => setIncludeInTotals(e.target.checked)}
-              className="w-4 h-4 accent-teal-600"
-            />
-            <span>Incluir en la suma de Liquidez / Balance Neto</span>
-          </label>
+          <div className="space-y-2">
+            <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700 dark:text-zinc-200 font-semibold">
+              <input
+                type="checkbox"
+                checked={includeInTotals}
+                onChange={(e) => setIncludeInTotals(e.target.checked)}
+                className="w-4 h-4 accent-teal-600"
+              />
+              <span>Incluir en la suma de Liquidez / Balance Neto</span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700 dark:text-zinc-200 font-semibold">
+              <input
+                type="checkbox"
+                checked={hidden}
+                onChange={(e) => setHidden(e.target.checked)}
+                className="w-4 h-4 accent-amber-600"
+              />
+              <span>Ocultar cuenta (cerrada — se mantiene en historial pero no sale al agregar gastos/ingresos)</span>
+            </label>
+          </div>
 
           <div className="p-3 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/70 dark:border-teal-800/60 text-[11px] text-teal-800 dark:text-teal-300">
             <strong>Cálculo dinámico:</strong> El saldo actual se calcula automáticamente sumando ingresos/transferencias entrantes y restando gastos/transferencias salientes registrados desde <strong>{asOfDate}</strong> hasta hoy.
@@ -651,11 +666,6 @@ export function AccountSettingsModal({ isOpen, settings, onClose, onSave }) {
         <label className="flex items-center gap-2.5 cursor-pointer">
           <input type="checkbox" checked={hideZeroBalance} onChange={(e) => setHideZeroBalance(e.target.checked)} className="w-4 h-4 accent-teal-600" />
           <span className="text-slate-700 dark:text-zinc-200">Ocultar cuentas con saldo $0.00 sin movimientos recientes</span>
-        </label>
-
-        <label className="flex items-center gap-2.5 cursor-pointer">
-          <input type="checkbox" checked={showInvestmentAccounts} onChange={(e) => setShowInvestmentAccounts(e.target.checked)} className="w-4 h-4 accent-teal-600" />
-          <span className="text-slate-700 dark:text-zinc-200">Mostrar cuentas de Inversión (Schwab, MMG, MiAngel)</span>
         </label>
 
         <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-zinc-800">

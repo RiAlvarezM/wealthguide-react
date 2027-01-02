@@ -103,7 +103,8 @@ export default function GastosList() {
     closeQuickAdd,
     handleSaveTransaction,
     handleDeleteCustomTransaction,
-    summaryData
+    summaryData,
+    activeAccountNames
   } = useHomeBudget();
 
   // Modo de visualización: 'category' (Accordion) | 'date' (Por Fecha)
@@ -591,7 +592,7 @@ export default function GastosList() {
         onClose={handleCloseModal}
         onSave={handleSaveTransaction}
         categories={summaryData.categories || []}
-        accounts={summaryData.accounts || []}
+        accounts={activeAccountNames}
         incomeSources={summaryData.incomeSources || []}
       />
     </AppLayout>
