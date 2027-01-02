@@ -567,16 +567,18 @@ export default function QuickExpenseModal({
                   {type !== 'transfer' && (
                     <option value="">Sin cuenta asociada</option>
                   )}
-                  <optgroup label="Bolsa de Liquidez (Bancos, Ahorros, Tarjetas)">
-                    {groupedAccounts.liquidity.map((acc) => (
+                  <optgroup label="Cuentas Activas (Bancos, Ahorros, Tarjetas)">
+                    {accounts.map((acc) => (
                       <option key={acc} value={acc}>{acc}</option>
                     ))}
                   </optgroup>
-                  <optgroup label="Bolsa de Inversión (Brokers, Jubilación, Fondos)">
-                    {groupedAccounts.investment.map((acc) => (
-                      <option key={acc} value={acc}>{acc}</option>
-                    ))}
-                  </optgroup>
+                  {type === 'transfer' && (
+                    <optgroup label="Bolsa de Inversión (Brokers, Jubilación, Fondos)">
+                      {groupedAccounts.investment.filter((acc) => !accounts.includes(acc)).map((acc) => (
+                        <option key={acc} value={acc}>{acc}</option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
 

@@ -405,13 +405,13 @@ export default function HomeBudgetDashboard() {
             </span>
           </div>
           <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Cuentas (2 Bolsas)
+            Cuentas Activas
           </div>
           <div className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 tracking-tight mt-0.5">
-            {summaryData.accounts?.length || 29} Cuentas
+            {activeAccountNames.length} Cuentas
           </div>
           <div className="text-[10px] text-slate-400 mt-1">
-            Bancos, Ahorros e Inversión
+            Bancos, Ahorros y Tarjetas activas
           </div>
         </div>
 

@@ -15,6 +15,7 @@ import { useAuthContext } from './AuthContext';
 import summaryData from '../data/homebudgetSummary.json';
 import {
   isInvestmentExpense,
+  isInvestmentAccount,
   classifyTransfer,
   groupAccountsByPool,
   normalizeIncomeSource
@@ -687,29 +688,43 @@ export function HomeBudgetProvider({ children }) {
 
   const closeQuickAdd = () => setIsQuickAddOpen(false);
 
-  // Cuentas visibles/activas (excluye cuentas ocultas o eliminadas en /cuentas) para modales de Gasto/Ingreso
+  // Cuentas visibles/activas (excluye cuentas ocultas, eliminadas y cuentas de inversión excepto MMG) para Gastos/Ingresos y conteos
   const activeAccountNames = useMemo(() => {
     const hiddenOrDeleted = new Set();
+    const invPoolOverride = new Set();
     const addedVisible = new Set();
 
     for (const acc of hbAccountDocs) {
       const name = (acc.name || '').trim();
       if (!name) continue;
+      const norm = name.toLowerCase();
       if (acc.deleted || acc.hidden) {
-        hiddenOrDeleted.add(name.toLowerCase());
+        hiddenOrDeleted.add(norm);
       } else {
         addedVisible.add(name);
+        if (acc.pool === 'inversion' || (acc.accountType || '').toLowerCase() === 'inversión') {
+          invPoolOverride.add(norm);
+        }
       }
     }
 
+    const isExcludedInv = (name) => {
+      const norm = name.trim().toLowerCase();
+      if (invPoolOverride.has(norm)) return true;
+      if (norm === 'mmg') return false;
+      return isInvestmentAccount(name);
+    };
+
     const result = new Set();
     for (const name of summaryData.accounts || []) {
-      if (!hiddenOrDeleted.has(name.trim().toLowerCase())) {
+      const norm = name.trim().toLowerCase();
+      if (!hiddenOrDeleted.has(norm) && !isExcludedInv(name)) {
         result.add(name);
       }
     }
     for (const name of addedVisible) {
-      if (!hiddenOrDeleted.has(name.trim().toLowerCase())) {
+      const norm = name.trim().toLowerCase();
+      if (!hiddenOrDeleted.has(norm) && !isExcludedInv(name)) {
         result.add(name);
       }
     }

@@ -8,7 +8,8 @@ import {
   deleteDoc,
   onSnapshot,
   writeBatch,
-  serverTimestamp
+  serverTimestamp,
+  deleteField
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { useAuthContext } from '../context/AuthContext';
@@ -284,17 +285,19 @@ export function useHomeBudgetAccounts() {
     }
   }, [user, customTransactions, fullTransactions, recurringTransfers, handleDeleteTransaction, handleSaveTransaction]);
 
-  // Toggle check verde de conciliación por transacción
+  // Toggle check verde de conciliación por transacción (usa deleteField() para desconciliar en Firestore)
   const toggleReconciled = useCallback(async (accountId, txId) => {
     const currentMap = accountMeta[accountId]?.reconciledIds || {};
     const nextVal = !currentMap[txId];
-    const nextMap = { ...currentMap };
-    if (nextVal) nextMap[txId] = true;
-    else delete nextMap[txId];
 
     await setDoc(
       doc(db, META_COL, accountId),
-      { reconciledIds: nextMap, updatedAt: serverTimestamp() },
+      {
+        reconciledIds: {
+          [txId]: nextVal ? true : deleteField()
+        },
+        updatedAt: serverTimestamp()
+      },
       { merge: true }
     );
   }, [accountMeta]);
@@ -308,7 +311,7 @@ export function useHomeBudgetAccounts() {
     await setDoc(
       doc(db, META_COL, accountId),
       { reconciledIds: currentMap, updatedAt: serverTimestamp() },
-      { merge: true }
+      { mergeFields: ['reconciledIds', 'updatedAt'] }
     );
   }, [accountMeta]);
 
