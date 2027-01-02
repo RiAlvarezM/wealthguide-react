@@ -52,8 +52,12 @@ service cloud.firestore {
     match /networthHistory/{document=**}        { allow read, write: if isApproved(); }
     match /transactions/{document=**}           { allow read, write: if isApproved(); }
     match /loanDetails/{document=**}            { allow read, write: if isApproved(); }
-    match /homebudgetTransactions/{document=**} { allow read, write: if isApproved(); }
-    match /transacciones_meses/{document=**}    { allow read, write: if isApproved(); }
+    match /homebudgetTransactions/{document=**}       { allow read, write: if isApproved(); }
+    match /homebudgetOverrides/{document=**}          { allow read, write: if isApproved(); }
+    match /homebudgetAccounts/{document=**}           { allow read, write: if isApproved(); }
+    match /homebudgetRecurringTransfers/{document=**} { allow read, write: if isApproved(); }
+    match /homebudgetAccountMeta/{document=**}        { allow read, write: if isApproved(); }
+    match /transacciones_meses/{document=**}          { allow read, write: if isApproved(); }
     match /config/{document=**}                 { allow read, write: if isApproved(); }
   }
 }

@@ -19,6 +19,7 @@ import PresupuestoVsReal from './pages/PresupuestoVsReal';
 import TendenciaFlujo from './pages/TendenciaFlujo';
 import ConciliacionFinDeMes from './pages/ConciliacionFinDeMes';
 import CalendarioCompromisos from './pages/CalendarioCompromisos';
+import CuentasDiaADia from './pages/CuentasDiaADia';
 import Simuladores from './pages/Simuladores';
 import Jubilacion from './pages/Jubilacion';
 import Prestamos from './pages/Prestamos';
@@ -122,6 +123,14 @@ export default function App() {
                       element={
                         <ProtectedRoute>
                           <ConciliacionFinDeMes />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/cuentas"
+                      element={
+                        <ProtectedRoute>
+                          <CuentasDiaADia />
                         </ProtectedRoute>
                       }
                     />

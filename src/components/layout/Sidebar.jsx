@@ -8,6 +8,7 @@ const DIARIO_NAV_ITEMS = [
   { to: '/compromisos', icon: 'calendar_month', label: 'Compromisos & Radar' },
   { to: '/gastos', icon: 'shopping_bag', label: 'Gastos por Categoría' },
   { to: '/ingresos', icon: 'payments', label: 'Ingresos por Fuente' },
+  { to: '/cuentas', icon: 'account_balance', label: 'Cuentas & Conciliación' },
   { to: '/presupuesto-detalle', icon: 'track_changes', label: 'Presupuesto vs Real' },
   { to: '/tendencia', icon: 'show_chart', label: 'Tendencia & Flujo' },
   { to: '/conciliacion', icon: 'sync_alt', label: 'Conciliación de Cierre' },

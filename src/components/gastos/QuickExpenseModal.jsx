@@ -31,6 +31,7 @@ export default function QuickExpenseModal({
   isOpen,
   initialType = 'expense',
   editingTx = null,
+  defaultAccount = '',
   onClose,
   onSave,
   categories = [],
@@ -63,19 +64,30 @@ export default function QuickExpenseModal({
     return groupAccountsByPool(accounts);
   }, [accounts]);
 
-  // Precargar formulario al abrir en modo creación o edición
+  // Precargar formulario al abrir en modo creación o edición (Firestore o histórico)
   useEffect(() => {
     if (!isOpen) return;
     if (editingTx) {
-      setType(editingTx.type || initialType);
+      const txType = editingTx.type || initialType;
+      setType(txType);
       setAmountStr(String(editingTx.amount ?? 0));
       setDate(editingTx.date || new Date().toISOString().slice(0, 10));
       setSelectedCategory(editingTx.category || (categories[0]?.name || ''));
       setSelectedSubcategory(editingTx.subcategory || '');
       setSelectedAccount(editingTx.fromAccount || editingTx.account || '');
       setToAccount(editingTx.toAccount || '');
+      if (txType === 'transfer') {
+        const kind = classifyTransfer(editingTx.fromAccount || editingTx.account, editingTx.toAccount);
+        setTransferPurpose(
+          kind === 'investment_contribution'
+            ? 'aporte_inversion'
+            : kind === 'investment_withdrawal'
+            ? 'retiro_inversion'
+            : 'traspaso_liquidez'
+        );
+      }
       setPayee(
-        editingTx.type === 'income'
+        txType === 'income'
           ? normalizeIncomeSource(editingTx.description || editingTx.payee || '')
           : (editingTx.payee || '')
       );
@@ -84,10 +96,11 @@ export default function QuickExpenseModal({
       setType(initialType || 'expense');
       setAmountStr('0');
       setDate(new Date().toISOString().slice(0, 10));
+      if (defaultAccount) setSelectedAccount(defaultAccount);
       setPayee('');
       setNotes('');
     }
-  }, [isOpen, initialType, editingTx, categories]);
+  }, [isOpen, initialType, editingTx, defaultAccount, categories]);
 
   // Default first category and account
   useEffect(() => {
@@ -200,15 +213,19 @@ export default function QuickExpenseModal({
   };
 
   const handleSave = () => {
-    const numericAmount = parseFloat(amountStr) || 0;
-    if (numericAmount <= 0) {
-      alert('Por favor ingresa un monto mayor a 0');
+    const numericAmount = parseFloat(amountStr);
+    if (Number.isNaN(numericAmount) || numericAmount === 0) {
+      alert('Por favor ingresa un monto distinto de 0');
       return;
     }
 
     let transactionData;
 
-    const baseMeta = editingTx?.firestoreId ? { firestoreId: editingTx.firestoreId } : {};
+    const baseMeta = editingTx?.firestoreId
+      ? { firestoreId: editingTx.firestoreId }
+      : editingTx?.historicalId
+      ? { historicalId: editingTx.historicalId, originalSnapshot: editingTx.originalSnapshot }
+      : {};
 
     if (type === 'transfer') {
       const transferKind = classifyTransfer(selectedAccount, toAccount);
@@ -410,22 +427,45 @@ export default function QuickExpenseModal({
             </div>
           )}
 
-          {/* Teclado Numérico Táctil */}
-          <div className="grid grid-cols-4 gap-2">
-            {['7', '8', '9', '⌫', '4', '5', '6', 'C', '1', '2', '3', '.', '0', '00'].map((k) => (
+          {/* Teclado Numérico Táctil + edición directa con teclado */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                step="0.01"
+                value={amountStr}
+                onChange={(e) => setAmountStr(e.target.value)}
+                placeholder="0.00"
+                className="flex-1 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-zinc-100 outline-none focus:border-teal-500"
+              />
               <button
-                key={k}
                 type="button"
-                onClick={() => handleKeypadPress(k)}
-                className={`py-2.5 rounded-xl text-base font-bold transition-all active:scale-95 ${
-                  k === 'C' || k === '⌫'
-                    ? 'bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-300'
-                    : 'bg-white dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-zinc-100 hover:bg-slate-50 shadow-xs'
-                } ${k === '0' ? 'col-span-2' : ''}`}
+                onClick={() => {
+                  if (!amountStr || amountStr === '0') return;
+                  setAmountStr(amountStr.startsWith('-') ? amountStr.slice(1) : `-${amountStr}`);
+                }}
+                title="Cambiar signo (+/- para reembolsos)"
+                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-700 dark:text-zinc-200 hover:bg-slate-200"
               >
-                {k}
+                +/−
               </button>
-            ))}
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {['7', '8', '9', '⌫', '4', '5', '6', 'C', '1', '2', '3', '.', '0', '00'].map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => handleKeypadPress(k)}
+                  className={`py-2.5 rounded-xl text-base font-bold transition-all active:scale-95 ${
+                    k === 'C' || k === '⌫'
+                      ? 'bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-300'
+                      : 'bg-white dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 text-slate-900 dark:text-zinc-100 hover:bg-slate-50 shadow-xs'
+                  } ${k === '0' ? 'col-span-2' : ''}`}
+                >
+                  {k}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Formulario de Detalles */}
@@ -524,6 +564,9 @@ export default function QuickExpenseModal({
                   onChange={(e) => setSelectedAccount(e.target.value)}
                   className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium text-slate-900 dark:text-zinc-100 outline-none cursor-pointer"
                 >
+                  {type !== 'transfer' && (
+                    <option value="">Sin cuenta asociada</option>
+                  )}
                   <optgroup label="Bolsa de Liquidez (Bancos, Ahorros, Tarjetas)">
                     {groupedAccounts.liquidity.map((acc) => (
                       <option key={acc} value={acc}>{acc}</option>

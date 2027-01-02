@@ -403,7 +403,7 @@ export default function HomeBudgetDashboard() {
 
         {/* 5. CUENTAS */}
         <div
-          onClick={() => setIsCuentasOpen(true)}
+          onClick={() => navigate('/cuentas')}
           className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 hover:border-sky-400/60 dark:hover:border-sky-500/40 rounded-2xl p-4 shadow-xs transition-all cursor-pointer group active:scale-[0.98]"
         >
           <div className="flex items-center justify-between mb-2">

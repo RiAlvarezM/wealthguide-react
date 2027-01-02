@@ -88,14 +88,14 @@ export default function IngresosList() {
   };
 
   const handleDeleteTx = async (tx) => {
-    const id = tx.firestoreId || tx.id;
+    const id = tx.firestoreId || tx.historicalId || tx.id;
     if (!id) return;
     if (!window.confirm(`¿Eliminar el ingreso "${tx.description || tx.payee}" por ${formatCurrency(tx.amount)} (${tx.date})?`)) {
       return;
     }
     setDeletingId(id);
     try {
-      await handleDeleteCustomTransaction(id);
+      await handleDeleteCustomTransaction(tx);
     } catch (err) {
       alert(`No se pudo eliminar: ${err.message}`);
     } finally {
@@ -315,27 +315,23 @@ export default function IngresosList() {
                           <span className="font-mono font-bold text-xs sm:text-sm text-emerald-600 dark:text-emerald-400">
                             +{formatCurrency(tx.amount)}
                           </span>
-                          {tx.isFirestore && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleEditTx(tx)}
-                                title="Editar ingreso"
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors"
-                              >
-                                <span className="material-symbols-outlined text-base">edit</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={deletingId === (tx.firestoreId || tx.id)}
-                                onClick={() => handleDeleteTx(tx)}
-                                title="Eliminar ingreso"
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 transition-colors"
-                              >
-                                <span className="material-symbols-outlined text-base">delete</span>
-                              </button>
-                            </>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleEditTx(tx)}
+                            title="Editar ingreso"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors"
+                          >
+                            <span className="material-symbols-outlined text-base">edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingId === (tx.firestoreId || tx.historicalId || tx.id)}
+                            onClick={() => handleDeleteTx(tx)}
+                            title="Eliminar ingreso"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 transition-colors"
+                          >
+                            <span className="material-symbols-outlined text-base">delete</span>
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -411,27 +407,23 @@ export default function IngresosList() {
                         <span className="font-mono font-bold text-xs sm:text-sm text-emerald-600 dark:text-emerald-400">
                           +{formatCurrency(tx.amount)}
                         </span>
-                        {tx.isFirestore && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleEditTx(tx)}
-                              title="Editar ingreso"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors"
-                            >
-                              <span className="material-symbols-outlined text-base">edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={deletingId === (tx.firestoreId || tx.id)}
-                              onClick={() => handleDeleteTx(tx)}
-                              title="Eliminar ingreso"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 transition-colors"
-                            >
-                              <span className="material-symbols-outlined text-base">delete</span>
-                            </button>
-                          </>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleEditTx(tx)}
+                          title="Editar ingreso"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors"
+                        >
+                          <span className="material-symbols-outlined text-base">edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingId === (tx.firestoreId || tx.historicalId || tx.id)}
+                          onClick={() => handleDeleteTx(tx)}
+                          title="Eliminar ingreso"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 transition-colors"
+                        >
+                          <span className="material-symbols-outlined text-base">delete</span>
+                        </button>
                       </div>
                     </div>
                   ))}
